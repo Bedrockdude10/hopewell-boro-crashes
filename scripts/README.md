@@ -41,31 +41,80 @@ python3 ../pull_njdot.py --county Mercer --municipality "HOPEWELL BORO" \
   --years 2021 2022 --out njdot_hopewell.csv
 ```
 
-## 3. Geocode + describe (map-ready rows) — `geocode_cache.py` + `build_njdot_rows.py`
+## 3. Build the street index — `build_streets.py`
+
+ONE Overpass query for the whole borough, cached to `data/osm_ways.json`, then
+every intersection is computed locally from OSM nodes shared by two
+differently-named ways. This replaces the dozens of per-intersection geocode
+requests `geocode_cache.py` made: it is one request instead of many, it can't
+half-fail, and it yields the real junction node rather than a geocoder's guess.
+
+```bash
+python3 build_streets.py            # -> data/streets.json (53 streets, 85 intersections)
+python3 build_streets.py --refresh  # re-query Overpass
+```
+
+**Scope by relation id, not by name.** There are Hopewells in Pennsylvania,
+Illinois and Nova Scotia; `area[name="Hopewell"]` matches every one of them and
+Overpass silently *unions* them, so a name query returns streets tagged `PA 641`,
+`IL 29` and `NS 374` alongside the borough's. `170949` is Hopewell Borough, NJ.
+
+`streets.json` also carries each street's centrelines, stitched into maximal
+continuous chains — OSM splits a street at every tag change, and an offset walked
+along a single way stops dead at the way boundary.
+
+## 4. Describe + place (map-ready rows) — `build_njdot_rows.py`
 
 `pull_njdot.py` also downloads the raw `*Accidents.txt` files into the working dir.
 From that dir:
 
 ```bash
-# a) geocode the unique intersections (Overpass; cached, safe to re-run)
-python3 ../geocode_cache.py --osm-area Hopewell --municipality-name "HOPEWELL BORO"
+python3 ../build_njdot_rows.py --streets streets.json \
+  --municipality-name "HOPEWELL BORO" --municipality-label "Hopewell Borough" \
+  --drop-outside --out njdot_hopewell.csv
 
-# b) build rows: classify NJTR-1 type, place at intersection + offset, write descriptions
-python3 ../build_njdot_rows.py --municipality-name "HOPEWELL BORO" \
-  --municipality-label "Hopewell Borough" --out njdot_hopewell.csv
-
-# c) review, then append (step 1)
+# review, then append (step 1)
 python3 ../append_crashes.py --key <key> --sheet <url> --csv njdot_hopewell.csv --dry-run
 ```
 
-`manual_overrides.json` (optional, `{ "CASE_ID": [lat, lng] }`) places records that
-can't be geocoded to an intersection (addresses, edge-of-town streets).
+Road names resolve against `streets.json` by a comparison key that expands
+suffixes and drops spaces, plus three relaxations — each mapping to *every*
+street it could mean, with the junction lookup deciding which one the crash is
+actually on:
+
+| records say | resolves to | rule |
+|---|---|---|
+| `N GREENWOOD AVE` | North Greenwood Avenue | suffix/prefix expansion |
+| `GREENWOOD AVE` | North *and* South Greenwood Avenue | either half |
+| `HAMILTON ST` | Hamilton Avenue | suffix differs |
+| `MERCER COUNTY 654` | West Broad Street | `REF_ALIAS` |
+
+**`CR 654` is West Broad Street**, not Greenwood Avenue. Record `HB2020-001117`
+names `"CR 654 / W BROAD ST"` in a single field, and every other CR 654 record's
+cross street (N/S Lanning, Eaton/Ege, Windsor Way) meets West Broad Street in OSM.
+
+Offsets (`"1584 ft E of WINDSOR WAY"`) are **walked along the roadway
+centreline**, not dead-reckoned in a straight cardinal line — the longer ones
+otherwise land off the road entirely. Which of the two roads the offset runs
+along is not always the one the location field named, so every candidate roadway
+is tried and the one the recorded direction actually walks along wins. If none
+does, the pin stays at the junction rather than being invented.
+
+`manual_overrides.json` (optional, `{ "CASE_ID": [lat, lng] }`) places records
+with no cross street to resolve against (bare house numbers).
 
 ## Notes / gotchas
 
-- **Placement is intersection-level (approximate)** — NJDOT gives no usable coordinates.
+- **Placement is intersection-level (approximate)** — Mercer's NJDOT coordinates
+  are not usable for placement: only one borough record carries a pair and it is
+  ~40 km off. They *are* used as a sanity check — `--drop-outside` discards
+  records filed as `HOPEWELL BORO` whose own coordinates land in Hopewell
+  **Township** (Cubby Hollow Rd, Washington Crossing Bridge Rd). That test runs
+  only *after* name resolution fails, so a good record with a junk coordinate
+  (`HB2021-001232`) is kept.
 - **Crash type comes from the NJTR-1 code**, not the pedestrian-count fields:
   `13 = pedestrian`, `14 = bicyclist`. (Those count fields can be 0 for a fatal cyclist.)
 - Field parsing is by **comma-field order**, not character position (text fields
   aren't padded to the spec in `CrashTable.pdf`).
 - `scripts/data/` is gitignored (downloaded zips/txt + generated CSVs/caches).
+- `geocode_cache.py` is superseded by `build_streets.py` and kept only for reference.

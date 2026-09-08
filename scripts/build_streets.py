@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Build the street/intersection index the crash map places its pins from.
+
+ONE Overpass query for the whole borough (cached to data/osm_ways.json), then
+every intersection is computed locally by looking for OSM nodes shared by two
+differently-named ways.
+
+This replaces the per-intersection geocoding geocode_cache.py did: it is one
+request instead of dozens, it can't half-fail, and it yields the real junction
+node rather than a geocoder's guess. It also gives build_njdot_rows.py the
+canonical list of borough street names, which is what lets a raw NJDOT token
+like "N GREENWOOD AVE" or "CR 569" be matched without a hand-written alias.
+
+  python3 scripts/build_streets.py --osm-relation 170949
+
+Pass --refresh (or delete data/osm_ways.json) to re-query Overpass.
+"""
+import argparse, collections, json, os, sys, urllib.parse, urllib.request
+
+UA = "hopewell-crash-map/1.0 (+github.com/bedrockdude10)"
+ENDPOINTS = ["https://overpass-api.de/api/interpreter",
+             "https://overpass.kumi.systems/api/interpreter",
+             "https://overpass.private.coffee/api/interpreter"]
+
+
+# OSM ref prefix -> who maintains it. Broad Street is CR 518, a COUNTY road, so
+# most of the borough's crashes are Mercer County's to fix, not the borough's.
+def jurisdiction(ref):
+    r = (ref or "").upper()
+    if r.startswith(("NJ ", "US ", "I ")):
+        return "state"
+    if r.startswith("CR "):
+        return "county"
+    return "borough"
+
+
+def overpass(rel):
+    # Scope by RELATION ID, not by name. There are Hopewells in Pennsylvania,
+    # Illinois and Nova Scotia; area[name="Hopewell"] matches every one of them
+    # and Overpass silently UNIONS them, so a name query returns streets tagged
+    # PA 641, IL 29 and NS 374 alongside the borough's. 170949 is Hopewell
+    # Borough, Mercer County, NJ.
+    q = ('[out:json][timeout:120];'
+         f'area({3600000000 + int(rel)})->.a;'
+         'way(area.a)[highway][name];out geom;')
+    last = None
+    for attempt in range(6):
+        ep = ENDPOINTS[attempt % len(ENDPOINTS)]
+        try:
+            data = urllib.request.urlopen(urllib.request.Request(
+                ep, data=urllib.parse.urlencode({"data": q}).encode(),
+                headers={"User-Agent": UA}), timeout=120).read()
+            return json.loads(data)
+        except Exception as e:
+            last = e
+            print(f"    [{ep.split('/')[2]}] {str(e)[:60]}", file=sys.stderr)
+    sys.exit(f"Overpass failed after 6 attempts: {last}")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--osm-relation", default="170949",
+                    help="OSM relation id of the municipality boundary")
+    ap.add_argument("--cache", default="data/osm_ways.json")
+    ap.add_argument("--out", default="data/streets.json")
+    ap.add_argument("--refresh", action="store_true")
+    args = ap.parse_args()
+
+    if args.refresh or not os.path.exists(args.cache):
+        print(f"Querying Overpass for relation {args.osm_relation}...", file=sys.stderr)
+        raw = overpass(args.osm_relation)
+        os.makedirs(os.path.dirname(args.cache) or ".", exist_ok=True)
+        json.dump(raw, open(args.cache, "w"))
+    else:
+        raw = json.load(open(args.cache))
+        print(f"Using cached {args.cache} (--refresh to re-query)", file=sys.stderr)
+
+    ways = [e for e in raw.get("elements", [])
+            if e.get("type") == "way" and e.get("geometry") and e.get("tags", {}).get("name")]
+    if not ways:
+        sys.exit("No named ways with geometry in the Overpass response.")
+
+    coord, node2names = {}, collections.defaultdict(set)
+    streets, lines = {}, collections.defaultdict(list)
+    for w in ways:
+        t = w["tags"]
+        name, ref = t["name"], t.get("ref", "")
+        prev = streets.get(name)
+        # A street's ref/class can differ per way; keep the one that carries a
+        # ref, since that is what decides jurisdiction.
+        if prev is None or (ref and not prev.get("ref")):
+            streets[name] = {"ref": ref, "highway": t.get("highway", ""),
+                             "jurisdiction": jurisdiction(ref)}
+        lines[name].append([[round(g["lat"], 6), round(g["lon"], 6)] for g in w["geometry"]])
+        for nd, g in zip(w.get("nodes", []), w["geometry"]):
+            coord[nd] = (g["lat"], g["lon"])
+            node2names[nd].add(name)
+
+    # every junction of two differently-named streets
+    inter = {}
+    for nd, names in node2names.items():
+        if len(names) < 2:
+            continue
+        ns = sorted(names)
+        for i in range(len(ns)):
+            for j in range(i + 1, len(ns)):
+                inter.setdefault(f"{ns[i]}|{ns[j]}", []).append(
+                    [round(coord[nd][0], 6), round(coord[nd][1], 6)])
+
+    # Stitch each street's ways into maximal continuous chains. OSM splits a
+    # street at every tag change, so "West Broad Street" arrives as 3 separate
+    # ways; walking an offset along one of them stops dead at the way boundary,
+    # which made even a 20 ft offset unresolvable.
+    def stitch(ways_pts):
+        chains = [list(w) for w in ways_pts]
+        merged = True
+        while merged:
+            merged = False
+            for i in range(len(chains)):
+                for j in range(len(chains)):
+                    if i == j or not chains[i] or not chains[j]:
+                        continue
+                    a, b = chains[i], chains[j]
+                    if a[-1] == b[0]:
+                        chains[i] = a + b[1:]
+                    elif a[-1] == b[-1]:
+                        chains[i] = a + b[-2::-1]
+                    elif a[0] == b[-1]:
+                        chains[i] = b + a[1:]
+                    elif a[0] == b[0]:
+                        chains[i] = a[::-1] + b[1:]
+                    else:
+                        continue
+                    chains[j] = []
+                    merged = True
+                    break
+                if merged:
+                    break
+        return [c for c in chains if len(c) > 1]
+
+    lines = {k: stitch(v) for k, v in sorted(lines.items())}
+
+    out = {"osm_relation": args.osm_relation,
+           "attribution": "Road geometry (c) OpenStreetMap contributors, ODbL",
+           "streets": streets,
+           # every centreline polyline per street, so an offset recorded as
+           # "1584 ft E of Windsor Way" can be walked ALONG the roadway instead
+           # of dead-reckoned in a straight cardinal line off the junction
+           "lines": lines,
+           # keep only the first node of each pair; junctions with several shared
+           # nodes (a wide mouth) are one intersection for our purposes
+           "intersections": {k: v[0] for k, v in sorted(inter.items())}}
+    os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+    json.dump(out, open(args.out, "w"), indent=1)
+
+    byj = collections.Counter(s["jurisdiction"] for s in streets.values())
+    print(f"\n{len(streets)} streets, {len(out['intersections'])} intersections "
+          f"-> {args.out}", file=sys.stderr)
+    print(f"jurisdiction: {dict(byj)}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
