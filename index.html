@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <style>
   :root{
     --paper:#F1F3EF;
@@ -630,6 +631,8 @@
 <div id="lightbox"><img alt=""><div class="cap"></div></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <script>
 // ============================================================================
@@ -661,9 +664,18 @@ const ICONS = {
 // ---- Map setup -------------------------------------------------------------
 const map = L.map('map', { zoomControl:false }).setView([40.38912, -74.76198], 18);
 L.control.zoom({ position:'bottomright' }).addTo(map);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-  attribution:'&copy; OpenStreetMap &copy; CARTO',
-  maxZoom:19
+// Basemap: OpenFreeMap's "Positron" style -- no API key, no account, no request
+// limit. It replaces CARTO's light_all, which now stamps "API KEY REQUIRED"
+// across every tile and has no free tier to get a key from. Positron is the same
+// style lineage as CARTO light, so the look is near-identical.
+//
+// These are VECTOR tiles, drawn by MapLibre GL. Every layer above the basemap --
+// crash pins, the crosswalk markings, the corridor lines -- stays plain Leaflet;
+// the maplibre-gl-leaflet plugin bridges the two.
+L.maplibreGL({
+  style: 'https://tiles.openfreemap.org/styles/positron',
+  attribution: '&copy; <a href="https://openfreemap.org/">OpenFreeMap</a> ' +
+               '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 }).addTo(map);
 
 // ---- Panel sheet ------------------------------------------------------------

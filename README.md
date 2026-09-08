@@ -353,6 +353,28 @@ not the crosswalks. To check it locally:
 python3 -m http.server 8000
 ```
 
+## 3.5 The basemap
+
+The map's background tiles come from **OpenFreeMap**, style `positron` — no API
+key, no account, no request limit.
+
+It used to be CARTO's `light_all`. CARTO now stamps **"API KEY REQUIRED"** across
+every tile served without a key, and no longer has a free tier to get one from.
+The failure is silent — the tiles return HTTP 200 at the right size, nothing
+appears in the console, and only the watermark gives it away.
+
+Positron is the same style lineage as CARTO light, so the look is near-identical.
+It is served as *vector* tiles, so the basemap is drawn by MapLibre GL while every
+layer above it — crash pins, the crosswalk markings, the priority list — stays
+plain Leaflet. The `maplibre-gl-leaflet` plugin bridges the two; nothing about the
+crosswalk geometry or the zoom-17 markings threshold changed. The cost is ~800 KB
+of MapLibre JS from a CDN and a WebGL requirement.
+
+Two keyless raster alternatives if that trade is ever unwelcome: **Esri World
+Light Gray Canvas** (close palette match, no extra JS, but no tiles above zoom 16
+— which would break the markings view) and **OSM standard tiles** (sharp to z19,
+but colourful enough to fight the crosswalk condition colours).
+
 ## 4. Deploying (GitHub Pages)
 
 It's one HTML file with no build step, and the repo already lives on GitHub, so
