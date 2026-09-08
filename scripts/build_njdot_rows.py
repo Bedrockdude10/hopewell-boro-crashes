@@ -129,7 +129,7 @@ class Streets:
                 if n in self.streets and n not in self.by_ref[r]:
                     self.by_ref[r].append(n)
         self.subs = {}
-        self.last_junction_a = ""
+        self.last_junction_a = self.last_junction_b = ""
         self.unresolved = collections.Counter()
 
     def resolve(self, tok):
@@ -236,8 +236,11 @@ class Streets:
     def junction(self, a_names, b_names):
         """First (a, b) pair that actually meets -> its junction coords.
 
-        Also records which of the two is the road the crash is ON
-        (`last_junction_a`), since that is the centreline walk() must follow.
+        Also records which pair matched (`last_junction_a` / `_b`): the first is
+        the centreline walk() must follow, and both are what the location label
+        must be built from -- a_names[0] can be a different CR 518 candidate
+        entirely, which labelled a crash at East Broad & South Maple as being on
+        Louellen Street, at the opposite end of the borough.
         """
         for a in a_names:
             for b in b_names:
@@ -245,7 +248,7 @@ class Streets:
                     continue
                 hit = self.intersections.get("|".join(sorted((a, b))))
                 if hit:
-                    self.last_junction_a = a
+                    self.last_junction_a, self.last_junction_b = a, b
                     return hit[0], hit[1]
         return None
 
@@ -311,10 +314,6 @@ def main():
             dist, unit, direction = g(p, 35), g(p, 36), g(p, 37)
             at_int = unit == "AT" or not dist
 
-            road_label = "Broad St (Route 518)" if loc_raw.startswith("ROUTE 518") else titlecase(loc_raw.split("/")[0])
-            cross_label = titlecase(re.sub(r"ROUTE \d+ / ", "", cross_raw).split(" / ")[0]) if cross_raw else ""
-            loc_label = (f"{road_label} & {cross_label}" if at_int else f"{road_label} near {cross_label}") if cross_label else road_label
-
             a_names = st.expand(*st.resolve(loc_raw))
             b_names = st.expand(*st.resolve(cross_raw))
 
@@ -326,8 +325,9 @@ def main():
                 on_street = st.last_junction_a
                 stats["osm_junction"] += 1
             else:
-                for a in a_names or [titlecase(loc_raw.split("/")[0])]:
-                    for b in b_names or ([cross_label] if cross_label else []):
+                # Kept for junctions OSM does not have; superseded in practice.
+                for a in a_names:
+                    for b in b_names:
                         c = geocache.get(f"{a}|{b}") or geocache.get(f"{b}|{a}")
                         if c:
                             lat, lng, = c[0], c[1]
@@ -377,6 +377,19 @@ def main():
                     if args.drop_outside:
                         continue
                 stats["unplaced"] += 1
+
+            # Label from the RESOLVED names -- and specifically from the pair the
+            # junction matched, not a_names[0]. The raw fields say "MERCER COUNTY
+            # 654", "CR 569" and "PRINCETON AV"; titlecasing those leaks
+            # "near Cr 569" into the popup.
+            road_label = (on_street or (a_names[0] if a_names else "")
+                          or titlecase(loc_raw.split("/")[0]))
+            if st.streets.get(road_label, {}).get("ref") == "CR 518":
+                road_label += " (Route 518)"
+            cross_label = (st.last_junction_b if hit else "") or (b_names[0] if b_names else "") or (
+                titlecase(re.sub(r"ROUTE \d+ / ", "", cross_raw).split(" / ")[0]) if cross_raw else "")
+            loc_label = (f"{road_label} & {cross_label}" if at_int
+                         else f"{road_label} near {cross_label}") if cross_label else road_label
 
             if schema_type in ("pedestrian", "bicycle"):
                 who = "a pedestrian" if schema_type == "pedestrian" else "a bicyclist"
