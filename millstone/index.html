@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Millstone Township Crash Map</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+  :root{
+    --paper:#F1F3EF;
+    --panel:#1F2E2B;
+    --panel-2:#283833;
+    --ink:#1C2321;
+    --ink-soft:#4B5750;
+    --line:#D8DDD4;
+    --sage:#8FA37E;
+    --bike:#2B6CB0;
+    --ped:#6B4C9A;
+    --vehicle:#B0562B;
+    --other:#5B6B73;
+    --fatal:#7A1F1F;
+    --injury:#C9622A;
+    --pdo:#8C9A93;
+    --radius:10px;
+    --shadow: 0 4px 18px rgba(28,35,33,0.16);
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;margin:0;}
+  body{
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background:var(--paper);
+    color:var(--ink);
+  }
+  h1,h2,h3,.display{
+    font-family:"Space Grotesk", sans-serif;
+    letter-spacing:-0.01em;
+  }
+  .mono{
+    font-family:"IBM Plex Mono", monospace;
+  }
+
+  #app{
+    display:flex;
+    flex-direction:column;
+    height:100vh;
+    /* dvh so a phone's collapsing address bar can't push the sheet off-screen */
+    height:100dvh;
+  }
+
+  header{
+    background:var(--panel);
+    color:#EFF3EE;
+    padding:14px 20px;
+    display:flex;
+    align-items:baseline;
+    justify-content:space-between;
+    flex-wrap:wrap;
+    gap:6px 20px;
+    z-index:1000;
+    box-shadow: var(--shadow);
+  }
+  header .title-block{display:flex; align-items:baseline; gap:12px; flex-wrap:wrap;}
+  header h1{font-size:19px; font-weight:600; margin:0; color:#fff;}
+  header .subtitle{font-size:12.5px; color:#B9C4BC; margin:0;}
+  header .demo-flag{
+    font-family:"IBM Plex Mono", monospace;
+    font-size:10.5px;
+    letter-spacing:0.06em;
+    text-transform:uppercase;
+    color:#F1D8B8;
+    background:rgba(201,98,42,0.18);
+    border:1px solid rgba(201,98,42,0.45);
+    padding:3px 8px;
+    border-radius:5px;
+    white-space:nowrap;
+  }
+
+  /* #main splits into the map plus, on narrow screens, the panel sheet. On wide
+     screens #panels is display:contents and the map is the only flow child, so
+     the same rules give a full-bleed map with overlays. */
+  #main{
+    position:relative;
+    flex:1;
+    min-height:0;
+    display:flex;
+    flex-direction:column;
+  }
+  #map{
+    flex:1 1 auto;
+    min-height:0;
+    background:#E4E8E1;
+  }
+
+  /* .card is chrome only -- background, border, radius. Where a panel sits is
+     decided per breakpoint below, so neither layout has to undo the other. */
+  .card{
+    background:rgba(255,255,255,0.96);
+    backdrop-filter:blur(6px);
+    border:1px solid var(--line);
+    border-radius:var(--radius);
+    box-shadow:var(--shadow);
+  }
+
+  /* ---- Panel sheet (narrow screens) -------------------------------------
+     The three big panels are in normal flow under the map instead of floating
+     over it, so they can be any height without ever covering the data. */
+  #panels{
+    flex:0 0 auto;
+    display:flex;
+    flex-direction:column;
+    gap:8px;
+    max-height:44vh;
+    overflow-y:auto;
+    -webkit-overflow-scrolling:touch;
+    overscroll-behavior:contain;
+    background:var(--paper);
+    border-top:1px solid var(--line);
+    padding:0 12px 12px;
+    z-index:900;
+  }
+  #panels > .card{
+    box-shadow:none;
+    background:#fff;
+    padding:12px 14px;
+  }
+  #sheetToggle{
+    position:sticky;
+    top:0;
+    z-index:2;
+    display:flex;
+    align-items:center;
+    gap:10px;
+    width:100%;
+    padding:10px 2px 8px;
+    border:0;
+    background:var(--paper);
+    color:var(--ink-soft);
+    font:inherit;
+    font-size:12px;
+    text-transform:uppercase;
+    letter-spacing:0.07em;
+    font-weight:600;
+    cursor:pointer;
+    text-align:left;
+    user-select:none;
+    -webkit-tap-highlight-color:transparent;
+  }
+  #sheetToggle:focus-visible{
+    outline:2px solid var(--panel);
+    outline-offset:-2px;
+    border-radius:6px;
+  }
+  #sheetToggle .grip{
+    width:34px; height:4px;
+    border-radius:2px;
+    background:var(--line);
+    flex-shrink:0;
+  }
+  #sheetToggle .chev{
+    margin-left:auto;
+    font-size:11px;
+    transition:transform .15s ease;
+  }
+  /* Collapsing only means anything where the sheet is stacked over the map.
+     Same query as `stackedSheet` in the script -- one definition of "stacked". */
+  @media (max-width:819px) and (orientation:portrait){
+    #app.sheet-collapsed #panels{
+      max-height:none;
+      overflow:visible;
+    }
+    #app.sheet-collapsed #panels > :not(#sheetToggle){display:none;}
+    #app.sheet-collapsed #sheetToggle .chev{transform:rotate(180deg);}
+  }
+
+  /* Transparent by default; only becomes a box in the floating layout. */
+  #leftStack{display:contents;}
+
+  #controls .check-grid{
+    display:grid;
+    grid-template-columns:repeat(2, minmax(0,1fr));
+    gap:0 12px;
+  }
+  #controls h2{
+    font-size:11px;
+    text-transform:uppercase;
+    letter-spacing:0.08em;
+    color:var(--ink-soft);
+    margin:0 0 8px 0;
+    font-weight:600;
+  }
+  .check-row{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    padding:5px 0;
+    font-size:13px;
+    cursor:pointer;
+    user-select:none;
+  }
+  .check-row input{accent-color:var(--panel); width:14px; height:14px;}
+  .swatch{
+    width:18px; height:18px;
+    border-radius:50%;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    flex-shrink:0;
+  }
+  .swatch svg{width:11px; height:11px;}
+
+  #legend{
+    font-size:11.5px;
+    color:var(--ink-soft);
+  }
+  /* a wrapping row of keys on narrow screens, one per line once it floats */
+  #legend .rows{display:flex; flex-wrap:wrap; gap:2px 16px;}
+  #legend .row{display:flex; align-items:center; gap:8px; margin:3px 0;}
+  #legend .ring{
+    width:12px; height:12px; border-radius:50%;
+    border:3px solid var(--pdo);
+    background:transparent;
+  }
+
+  /* Small enough to float at every size. Leaflet's panes live inside a
+     transformed .leaflet-map-pane, so no z-index can slot this between the
+     markers and an open popup -- it steps aside instead (see .popup-open). */
+  #stats{
+    position:absolute;
+    top:14px;
+    right:14px;
+    z-index:900;
+    transition:opacity .12s ease;
+    padding:8px 13px;
+    text-align:right;
+  }
+  #stats .count{
+    font-family:"Space Grotesk", sans-serif;
+    font-size:22px;
+    font-weight:700;
+    color:var(--panel);
+    line-height:1;
+  }
+  #stats .label{
+    font-size:10.5px;
+    text-transform:uppercase;
+    letter-spacing:0.06em;
+    color:var(--ink-soft);
+  }
+
+  .leaflet-popup-content-wrapper{
+    border-radius:8px;
+    box-shadow:var(--shadow);
+  }
+  /* --popup-max-h tracks the live height of the map pane (see syncPopupCap), so
+     a tall popup scrolls inside itself rather than running off the map. */
+  .leaflet-popup-content{
+    max-height:var(--popup-max-h, 60vh);
+    overflow-y:auto;
+  }
+  .popup{
+    font-size:13px;
+    min-width:min(190px, 58vw);
+  }
+  .popup .ptype{
+    display:inline-block;
+    font-family:"IBM Plex Mono", monospace;
+    font-size:10px;
+    text-transform:uppercase;
+    letter-spacing:0.05em;
+    padding:2px 7px;
+    border-radius:4px;
+    color:#fff;
+    margin-bottom:6px;
+  }
+  .popup h3{margin:0 0 4px 0; font-size:14.5px;}
+  .popup .meta{color:var(--ink-soft); font-size:12px; margin-bottom:6px;}
+  .popup .desc{margin:6px 0 0 0; line-height:1.4;}
+  .popup .sev{
+    font-family:"IBM Plex Mono", monospace;
+    font-size:11px;
+    font-weight:600;
+    text-transform:uppercase;
+  }
+  .popup a.source{
+    display:inline-block;
+    margin-top:8px;
+    font-size:12px;
+    color:var(--bike);
+  }
+
+  /* ---- Clusters: the ring is the worst severity inside, as on a single pin ---- */
+  .cluster{
+    width:36px; height:36px;
+    border-radius:50%;
+    border:4px solid var(--pdo);
+    background:#fff;
+    color:var(--ink);
+    display:flex; align-items:center; justify-content:center;
+    font-family:"IBM Plex Mono", monospace;
+    font-size:12px; font-weight:600;
+    box-shadow:0 2px 6px rgba(0,0,0,0.35);
+  }
+  #coverage{
+    font-size:10.5px;
+    line-height:1.4;
+    color:var(--ink-soft);
+    margin:8px 0 0 0;
+    padding-top:8px;
+    border-top:1px solid var(--line);
+  }
+  #coverage:empty{display:none;}
+
+  /* an open popup owns the map; the crash count can wait */
+  #app.popup-open #stats{opacity:0; pointer-events:none;}
+
+  /* =======================================================================
+     Layout modes. Each one states its own placement rather than undoing the
+     other, so there is nothing to keep in sync when a panel changes size.
+       < 820px portrait : map on top, panels in a collapsible sheet below
+       < 820px landscape: map beside a full-height panel column
+       >= 820px         : panels lifted into floating overlays on the map
+     ======================================================================= */
+
+  /* -- narrow + short: a side column keeps the map from being squeezed flat -- */
+  @media (max-width:819px) and (orientation:landscape){
+    #main{flex-direction:row-reverse;}
+    #panels{
+      flex:0 0 clamp(190px, 42vw, 300px);
+      max-height:none;
+      border-top:0;
+      border-right:1px solid var(--line);
+      padding:12px;
+    }
+    #sheetToggle{display:none;}
+    #controls .check-grid{grid-template-columns:1fr;}
+    #legend .rows{display:block;}
+  }
+
+  /* -- wide: the panels float over a full-bleed map -- */
+  @media (min-width:820px){
+    #panels{display:contents;}
+    #sheetToggle{display:none;}
+    #controls .check-grid{display:block;}
+    #legend .rows{display:block;}
+
+    /* One column owns the left edge. The legend keeps its bottom-left home via
+       margin-top:auto when there is room; when the window is too short for both
+       the auto margin collapses and the column scrolls, instead of the two
+       panels growing into each other. */
+    #leftStack{
+      display:flex;
+      flex-direction:column;
+      gap:10px;
+      position:absolute;
+      top:14px; bottom:14px; left:14px;
+      width:230px;
+      z-index:900;
+      overflow-y:auto;
+      pointer-events:none;   /* the empty gap must not eat map drags */
+    }
+    #leftStack > *{pointer-events:auto; flex-shrink:0;}
+    #controls{padding:14px;}
+    #legend{padding:12px 14px; margin-top:auto;}
+  }
+
+  /* -- phone-sized: bigger hit targets, and drop the header line the map
+        itself already says -- */
+  @media (max-width:640px){
+    header{padding:9px 14px; gap:4px 12px;}
+    header h1{font-size:17px;}
+    header .subtitle{display:none;}
+    header .demo-flag{font-size:10px; padding:2px 7px;}
+
+    #stats{top:10px; right:10px; padding:6px 11px;}
+    #stats .count{font-size:17px;}
+    #stats .label{font-size:9.5px;}
+
+    #panels{max-height:46vh;}
+    .check-row{padding:9px 0; font-size:14px;}
+    .check-row input{width:18px; height:18px;}
+    #controls .hint{margin-left:0; font-size:11px;}
+    #legend{font-size:12px;}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="title-block">
+      <h1>Millstone Township Crash Map</h1>
+      <p class="subtitle">Bicycle, pedestrian &amp; vehicle crash locations in Millstone Township, Monmouth County, NJ</p>
+    </div>
+    <span class="demo-flag">Source: NJDOT crash records<span id="years"></span></span>
+  </header>
+
+  <div id="main">
+    <div id="map"></div>
+
+    <!-- On narrow screens these are a scrollable sheet under the map; at
+         >=820px #panels is display:contents and they float over it. -->
+    <div id="panels">
+      <button id="sheetToggle" type="button" aria-expanded="true" aria-controls="panels">
+        <span class="grip" aria-hidden="true"></span>
+        <span class="sheet-label">Filters &amp; legend</span>
+        <span class="chev" aria-hidden="true">&#9660;</span>
+      </button>
+
+    <div id="leftStack">
+    <div id="controls" class="card">
+      <h2>Crash type</h2>
+      <div class="check-grid">
+        <label class="check-row"><input type="checkbox" data-type="bicycle" checked>
+          <span class="swatch" style="background:var(--bike)"></span> Bicycle</label>
+        <label class="check-row"><input type="checkbox" data-type="pedestrian" checked>
+          <span class="swatch" style="background:var(--ped)"></span> Pedestrian</label>
+        <label class="check-row"><input type="checkbox" data-type="vehicle" checked>
+          <span class="swatch" style="background:var(--vehicle)"></span> Vehicle only</label>
+        <label class="check-row"><input type="checkbox" data-type="other" checked>
+          <span class="swatch" style="background:var(--other)"></span> Other</label>
+      </div>
+
+    </div>
+
+    <div id="legend" class="card">
+      <div style="font-weight:600; margin-bottom:6px; color:var(--ink);">Ring = severity</div>
+      <div class="rows">
+        <div class="row"><span class="ring" style="border-color:var(--fatal)"></span> Fatal</div>
+        <div class="row"><span class="ring" style="border-color:var(--injury)"></span> Injury</div>
+        <div class="row"><span class="ring" style="border-color:var(--pdo)"></span> Property damage only</div>
+      </div>
+      <div class="row"><span class="cluster" style="width:20px;height:20px;border-width:3px;font-size:9px;box-shadow:none;">9</span> Several crashes; ring = the worst</div>
+      <p id="coverage"></p>
+    </div>
+    </div><!-- /#leftStack -->
+
+    </div><!-- /#panels -->
+
+    <div id="stats" class="card">
+      <div class="count mono" id="statCount">0</div>
+      <div class="label">crashes shown</div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script>
+// ============================================================================
+// DATA SOURCE
+// data/crashes.csv, built from NJDOT's public crash records by build.sh. Same
+// columns as the Hopewell Borough map's Google Sheet, so to maintain Millstone
+// from a Sheet instead, import that file into one, publish it as CSV (File ->
+// Share -> Publish to web -> CSV) and paste the link here.
+// If the file can't be read the map says so rather than showing nothing.
+// ============================================================================
+const DATA_URL = "data/crashes.csv";
+const BOUNDARY_URL = "data/boundary.geojson";
+
+// ---- Visual config -------------------------------------------------------
+const TYPE_COLOR = { bicycle:"#2B6CB0", pedestrian:"#6B4C9A", vehicle:"#B0562B", other:"#5B6B73" };
+const TYPE_LABEL = { bicycle:"Bicycle", pedestrian:"Pedestrian", vehicle:"Vehicle only", other:"Other" };
+const SEV_COLOR  = { fatal:"#7A1F1F", injury:"#C9622A", property_damage:"#8C9A93" };
+const SEV_LABEL  = { fatal:"Fatal", injury:"Injury", property_damage:"Property damage only" };
+
+const ICONS = {
+  bicycle: '<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="17" r="3.2"/><circle cx="18" cy="17" r="3.2"/><path d="M6 17l4-9h4l3 9M10 8h4M9.5 8L13 17"/></svg>',
+  pedestrian: '<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.1" fill="white" stroke="none"/><path d="M12 8v5M12 13l-3 6M12 13l3 6M9 11l-2.5 2M15 11l2.5 2"/></svg>',
+  vehicle: '<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16l1.5-5.5A2 2 0 0 1 7.4 9h9.2a2 2 0 0 1 1.9 1.5L20 16"/><rect x="3" y="16" width="18" height="3.2" rx="1"/><circle cx="7.5" cy="19.2" r="1.3" fill="white" stroke="none"/><circle cx="16.5" cy="19.2" r="1.3" fill="white" stroke="none"/></svg>',
+  other: '<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 16H3z"/><path d="M12 10v4"/><circle cx="12" cy="17" r="0.6" fill="white" stroke="none"/></svg>'
+};
+
+// ---- Map setup -------------------------------------------------------------
+// Opens on the whole township; the boundary, once loaded, sets the exact view.
+// markercluster needs a finite maxZoom, and the vector basemap doesn't set one.
+const map = L.map('map', { zoomControl:false, maxZoom:19 }).setView([40.20, -74.43], 12);
+L.control.zoom({ position:'bottomright' }).addTo(map);
+// Basemap: OpenFreeMap's "Positron" style -- no API key, no account, no request
+// limit. It replaces CARTO's light_all, which now stamps "API KEY REQUIRED"
+// across every tile and has no free tier to get a key from. Positron is the same
+// style lineage as CARTO light, so the look is near-identical.
+//
+// These are VECTOR tiles, drawn by MapLibre GL. Every layer above the basemap --
+// crash pins, the township boundary -- stays plain Leaflet;
+// the maplibre-gl-leaflet plugin bridges the two.
+L.maplibreGL({
+  style: 'https://tiles.openfreemap.org/styles/positron',
+  attribution: '&copy; <a href="https://openfreemap.org/">OpenFreeMap</a> ' +
+               '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+}).addTo(map);
+
+// ---- Panel sheet ------------------------------------------------------------
+// Below 820px the panels sit under (or beside) the map in normal flow; the
+// toggle lets the map go near full-screen. Above 820px #panels is
+// display:contents and the button is hidden, so the class is inert there.
+const appEl = document.getElementById('app');
+const sheetToggle = document.getElementById('sheetToggle');
+
+function setSheetCollapsed(collapsed){
+  appEl.classList.toggle('sheet-collapsed', collapsed);
+  sheetToggle.setAttribute('aria-expanded', String(!collapsed));
+  map.invalidateSize();  // the map pane just changed height
+}
+sheetToggle.addEventListener('click', () => {
+  setSheetCollapsed(!appEl.classList.contains('sheet-collapsed'));
+});
+
+// True only in the stacked layout, where the sheet is between the reader and
+// the map. In the landscape column and on desktop, both are visible at once.
+const stackedSheet = window.matchMedia('(max-width:819px) and (orientation:portrait)');
+
+// Popups are bound once, so cap them against the narrowest viewport they may be
+// opened in. The min-widths in CSS are vw-based and keep up with rotation.
+const POPUP_OPTS = {
+  maxWidth: Math.max(220, Math.min(300, window.innerWidth - 44)),
+  autoPanPadding: [12, 12]
+};
+
+// Bound popups by the map pane rather than the window, so they stay inside the
+// map in every layout. Leaflet fires 'resize' for window resizes, rotation and
+// invalidateSize(), which is every way the pane can change.
+function syncPopupCap(){
+  const h = document.getElementById('map').clientHeight;
+  document.documentElement.style.setProperty(
+    '--popup-max-h', Math.max(150, h - 90) + 'px');
+}
+map.on('resize', syncPopupCap);
+syncPopupCap();
+
+// Opening a popup in the stacked layout means the reader is looking at the map,
+// so hand the map the screen. update() re-runs Leaflet's auto-pan against the
+// pane's new height.
+map.on('popupopen', (e) => {
+  appEl.classList.add('popup-open');
+  if (stackedSheet.matches && !appEl.classList.contains('sheet-collapsed')){
+    setSheetCollapsed(true);
+    e.popup.update();
+  }
+});
+map.on('popupclose', () => appEl.classList.remove('popup-open'));
+
+let allCrashes = [];
+const clusters = L.markerClusterGroup({
+  showCoverageOnHover:false,
+  maxClusterRadius:44,
+  iconCreateFunction: (c) => {
+    const inside = c.getAllChildMarkers().map(m => m.options.severity);
+    const worst = ['fatal','injury'].find(s => inside.includes(s)) || 'property_damage';
+    return L.divIcon({ className:'', iconSize:[36,36], iconAnchor:[18,18],
+      html:`<div class="cluster" style="border-color:${SEV_COLOR[worst]}">${inside.length}</div>` });
+  }
+}).addTo(map);
+let activeTypes = new Set(['bicycle','pedestrian','vehicle','other']);
+
+function makeIcon(crash){
+  const ring = SEV_COLOR[crash.severity] || '#999';
+  const fill = TYPE_COLOR[crash.crash_type] || '#666';
+  const glyph = ICONS[crash.crash_type] || ICONS.other;
+  const html = `
+    <div style="
+      width:30px;height:30px;border-radius:50%;
+      background:${fill};
+      border:3px solid ${ring};
+      display:flex;align-items:center;justify-content:center;
+      box-shadow:0 2px 6px rgba(0,0,0,0.35);">
+      <div style="width:15px;height:15px;">${glyph}</div>
+    </div>`;
+  return L.divIcon({ html, className:'', iconSize:[30,30], iconAnchor:[15,15], popupAnchor:[0,-14] });
+}
+
+function popupHTML(crash){
+  const typeColor = TYPE_COLOR[crash.crash_type] || '#666';
+  const typeLabel = TYPE_LABEL[crash.crash_type] || 'Other';
+  const sevLabel = SEV_LABEL[crash.severity] || crash.severity || 'Unknown';
+  const sevColor = SEV_COLOR[crash.severity] || '#666';
+  const dateStr = crash.date ? crash.date + (crash.time ? ' · ' + crash.time : '') : '';
+  const src = crash.source_url ? `<a class="source" href="${escapeHTML(crash.source_url)}" target="_blank" rel="noopener">View source →</a>` : '';
+  const desc = crash.description ? `<p class="desc">${escapeHTML(crash.description)}</p>` : '';
+  return `
+    <div class="popup">
+      <span class="ptype" style="background:${typeColor}">${typeLabel}</span>
+      <h3>${escapeHTML(crash.location || 'Unspecified location')}</h3>
+      <div class="meta mono">${dateStr}</div>
+      <div class="meta">${escapeHTML(crash.municipality || '')}</div>
+      <div class="sev" style="color:${sevColor}">${sevLabel}</div>
+      ${desc}
+      ${src}
+    </div>`;
+}
+
+function escapeHTML(s){
+  return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
+const isPlaced = (c) => !isNaN(c.lat) && !isNaN(c.lng);
+
+// Pins that share a spot need no fanning out here: clicking a cluster zooms in,
+// and one whose crashes are all at the same point spreads them on click.
+function render(){
+  const visible = allCrashes.filter(c => activeTypes.has(c.crash_type) && isPlaced(c));
+  clusters.clearLayers();
+  clusters.addLayers(visible.map(crash =>
+    L.marker([crash.lat, crash.lng], { icon: makeIcon(crash), severity: crash.severity })
+      .bindPopup(popupHTML(crash), POPUP_OPTS)));
+  document.getElementById('statCount').textContent = visible.length;
+}
+
+// Say what the map covers, from the data itself: the years, and how many
+// crashes on record have no usable location and so have no pin.
+function renderCoverage(){
+  const years = allCrashes.map(c => c.date.slice(0, 4)).filter(Boolean).sort();
+  if (!years.length) return;
+  const first = years[0], last = years[years.length - 1];
+  const span = first === last ? first : `${first}–${last}`;
+  document.getElementById('years').textContent = `, ${span}`;
+  const missing = allCrashes.filter(c => !isPlaced(c)).length;
+  document.getElementById('coverage').textContent =
+    `${allCrashes.length} crashes on record, ${span}. ` +
+    (missing ? `${missing} could not be located and are not on the map. ` : '') +
+    'Pin positions are approximate.';
+}
+
+function normalizeRow(r){
+  return {
+    id: r.id,
+    date: (r.date || '').trim(),
+    time: (r.time || '').trim(),
+    municipality: (r.municipality || '').trim(),
+    location: (r.location || '').trim(),
+    lat: parseFloat(r.lat),
+    lng: parseFloat(r.lng),
+    crash_type: (r.crash_type || 'other').trim().toLowerCase(),
+    severity: (r.severity || 'property_damage').trim().toLowerCase(),
+    description: (r.description || '').trim(),
+    source_url: (r.source_url || '').trim()
+  };
+}
+
+function showError(){
+  clusters.clearLayers();
+  allCrashes = [];
+  const el = document.getElementById('statCount');
+  el.textContent = '—';
+  el.title = 'Could not load crash data from data/crashes.csv.';
+  document.querySelector('#stats .label').textContent = 'data unavailable';
+}
+
+// The township line, for orientation: at this size the edge is off-screen as soon
+// as you zoom in. Its absence costs only the outline, so a failure is just logged.
+function loadBoundary(){
+  fetch(BOUNDARY_URL)
+    .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(geo => {
+      const line = L.geoJSON(geo, { interactive:false,
+        style:{ color:'#1F2E2B', weight:2, opacity:0.55, dashArray:'6,5', fill:false } }).addTo(map);
+      map.fitBounds(line.getBounds(), { padding:[16, 16], animate:false });
+    })
+    .catch(err => console.error('Could not load the township boundary', err));
+}
+
+function init(){
+  loadBoundary();
+  Papa.parse(DATA_URL, {
+    download:true,
+    header:true,
+    skipEmptyLines:true,
+    complete: (res) => {
+      allCrashes = res.data.map(normalizeRow);
+      render();
+      renderCoverage();
+    },
+    error: () => { console.error('Could not load crash data from DATA_URL'); showError(); }
+  });
+}
+
+// ---- Controls ---------------------------------------------------------------
+document.querySelectorAll('.check-row input[data-type]').forEach(cb => {
+  cb.addEventListener('change', () => {
+    const t = cb.dataset.type;
+    if (cb.checked) activeTypes.add(t); else activeTypes.delete(t);
+    render();
+  });
+});
+
+init();
+</script>
+</body>
+</html>

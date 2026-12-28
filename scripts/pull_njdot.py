@@ -8,14 +8,25 @@ Format: one crash per line, comma-separated, fields in the order given by
 CrashTable.pdf. Latitude/Longitude are frequently blank (and occasionally
 wrong), so --geocode is offered to fill them from the intersection text.
 
+Each year's raw file is also saved beside --out as <County><YEAR>Accidents.txt,
+which is what build_njdot_rows.py reads.
+
 Usage:
-  python3 pull_njdot.py --county Mercer --municipality "HOPEWELL BORO" \
-      --years 2021 2022 --out njdot_hopewell.csv [--geocode]
+  python3 pull_njdot.py --years 2021 2022 --out njdot_hopewell.csv [--geocode]
+  python3 pull_njdot.py --town millstone-twp --years 2021 2022 --out millstone.csv
 """
-import argparse, csv, io, sys, time, urllib.parse, urllib.request, zipfile
+import argparse, csv, hashlib, io, os, sys, time, urllib.parse, urllib.request, zipfile
+
+from towns import TOWNS, add_town_arg
 
 BASE = "https://www.state.nj.us/transportation/refdata/accident"
 UA = "hopewell-crash-map/1.0"
+
+# Files NJDOT has taken down (404 since 2026-12), by md5, from the copy the
+# hopewell-valley-crashes repo keeps in its DVC store. The md5 is that of the .dvc
+# file there, so a download that matches it is NJDOT's original zip.
+MIRROR = "https://nj-crashes.s3.amazonaws.com/.dvc/files/md5"
+MIRRORED = {("Monmouth", 2023): "9674a10d179beddf35d42e0f75c334cf"}
 
 # 0-based comma-field indices (validated against CrashTable.pdf + real records)
 I_KEY, I_MUNI, I_DATE, I_TIME = 0, 2, 3, 5
@@ -27,17 +38,35 @@ I_LAT, I_LNG = 45, 46
 SEVERITY = {"F": "fatal", "I": "injury", "P": "property_damage"}
 
 
-def fetch_year(county, year):
+def fetch_year(county, year, save_dir):
     url = f"{BASE}/{year}/{county}{year}Accidents.zip"
+    md5 = MIRRORED.get((county, year))
+    if md5:
+        url = f"{MIRROR}/{md5[:2]}/{md5[2:]}"
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     try:
         raw = urllib.request.urlopen(req, timeout=60).read()
+        if md5 and hashlib.md5(raw).hexdigest() != md5:
+            raise ValueError("mirror copy does not match its md5")
     except Exception as e:
         print(f"  {year}: FETCH FAILED ({e}) — skipping", file=sys.stderr)
         return []
     zf = zipfile.ZipFile(io.BytesIO(raw))
     name = zf.namelist()[0]
-    return zf.read(name).decode("latin-1").splitlines()
+    raw_txt = zf.read(name)
+    with open(os.path.join(save_dir, f"{county}{year}Accidents.txt"), "wb") as f:
+        f.write(raw_txt)
+    return raw_txt.decode("latin-1").splitlines()
+
+
+def in_town(p, muni_name, muni_code):
+    """Is this record the town's? By code where there is one, else by name.
+
+    The key field is year(4) + county(2) + municipality(2) + case number.
+    """
+    if muni_code:
+        return p[I_KEY][4:8] == muni_code
+    return p[I_MUNI] == muni_name
 
 
 def crash_type(p):
@@ -61,12 +90,12 @@ def coords(p):
     return "", ""
 
 
-def geocode(location, cross, cache):
+def geocode(location, cross, cache, place):
     """Best-effort intersection geocode via OSM Nominatim. Approximate."""
     key = (location, cross)
     if key in cache:
         return cache[key]
-    q = f"{location} and {cross}, Hopewell, New Jersey, USA"
+    q = f"{location} and {cross}, {place}, New Jersey, USA"
     url = "https://nominatim.openstreetmap.org/search?" + urllib.parse.urlencode(
         {"format": "json", "limit": 1, "q": q})
     try:
@@ -83,21 +112,31 @@ def geocode(location, cross, cache):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--county", default="Mercer")
-    ap.add_argument("--municipality", default="HOPEWELL BORO", help="as it appears in the data")
+    add_town_arg(ap)
+    ap.add_argument("--county")
+    ap.add_argument("--municipality", help="as it appears in the data; overrides --town")
     ap.add_argument("--years", nargs="+", type=int, required=True)
     ap.add_argument("--out", default="njdot_hopewell.csv")
     ap.add_argument("--geocode", action="store_true",
                     help="fill missing coords from the intersection text (approximate)")
+    ap.add_argument("--strict", action="store_true",
+                    help="stop if any year fails to download, instead of skipping it")
     args = ap.parse_args()
+    town = TOWNS[args.town]
+    county = args.county or town["county"]
+    muni_name = args.municipality or town["muni_name"]
+    muni_code = None if args.municipality else town["muni_code"]
+    save_dir = os.path.dirname(os.path.abspath(args.out))
 
     rows, gc_cache = [], {}
     for year in args.years:
-        lines = fetch_year(args.county, year)
+        lines = fetch_year(county, year, save_dir)
+        if args.strict and not lines:
+            sys.exit(f"{year} could not be downloaded; nothing written.")
         hits = 0
         for line in lines:
             p = [c.strip() for c in line.split(",")]
-            if len(p) <= I_LNG or p[I_MUNI] != args.municipality:
+            if len(p) <= I_LNG or not in_town(p, muni_name, muni_code):
                 continue
             hits += 1
             case = p[I_KEY][8:].strip()          # drop year+county+muni prefix
@@ -110,15 +149,15 @@ def main():
             loc_label = f"{location} & {cross}" if cross and cross not in ("AT",) else location
             lat, lng = coords(p)
             if not (lat and lng) and args.geocode and location:
-                lat, lng = geocode(location, cross, gc_cache)
+                lat, lng = geocode(location, cross, gc_cache, town["label"])
             rows.append({
                 "id": case, "date": date, "time": time_s,
-                "municipality": "Hopewell Borough", "location": loc_label,
+                "municipality": town["label"], "location": loc_label,
                 "lat": lat, "lng": lng, "crash_type": crash_type(p),
                 "severity": SEVERITY.get(p[I_SEVERITY], "other"),
                 "description": "", "source_url": "",
             })
-        print(f"  {year}: {hits} {args.municipality} crashes", file=sys.stderr)
+        print(f"  {year}: {hits} {muni_name} crashes", file=sys.stderr)
 
     hdr = ["id","date","time","municipality","location","lat","lng",
            "crash_type","severity","description","source_url"]

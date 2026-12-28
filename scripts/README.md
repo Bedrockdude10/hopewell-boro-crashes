@@ -15,6 +15,12 @@ Writing to the Sheet needs a Google **service-account key** (JSON) whose email h
 **Editor** access to the Sheet. Keep the key **outside version control** — the repo
 is public and `.gitignore` already excludes `hopewell-boro-crashes-*.json`.
 
+## Which town
+
+`pull_njdot.py`, `build_streets.py` and `build_njdot_rows.py` take `--town`
+(default `hopewell-boro`). What differs between towns lives in `towns.py`. For
+Millstone Township, `millstone/build.sh` runs all of them in order.
+
 ## 1. Add rows to the Sheet — `append_crashes.py`
 
 Idempotent (de-dupes on `id`, so re-runs never duplicate). Always `--dry-run` first.
