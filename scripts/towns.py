@@ -3,8 +3,7 @@
 `--town` picks an entry; each script's own flags still override it.
 
 muni_code is NJDOT's 4-digit county+municipality code, the most reliable way to
-pick a town out of a file: the name is spelled differently between years ("TWP"
-in one, "TOWNSHIP" in another), and New Jersey has two Millstones (this one, and
+pick a town out of a file: the name is spelled differently between years, and New Jersey has two Millstones (this one, and
 the borough in Somerset County). Hopewell matches on the name, as it always has.
 """
 
@@ -32,13 +31,17 @@ TOWNS = {
         "name_alias": {"HOPEWELLWERTSVILLEROAD": ["West Broad Street"]},
         "ref_in_label": {"CR 518": "Route 518"},
         "use_record_coords": False,
+        "boundary_margin_m": 0,
+        "placeholder_coords": [],
         "unnamed_routes": False,
     },
     "millstone-twp": {
         "label": "Millstone Township",
         "county": "Monmouth",
         "muni_name": "MILLSTONE TWP",
-        "muni_code": "1333",
+        # NJDOT's own code. The state's GIS boundary file calls the township 1333,
+        # which in NJDOT's crash files is Monmouth Beach.
+        "muni_code": "1332",
         "local_jurisdiction": "township",
         # No relation id on file, so the boundary is looked up inside Monmouth
         # County, New Jersey; build_streets.py stops unless exactly one matches.
@@ -52,6 +55,13 @@ TOWNS = {
         # street to resolve, so the record's own coordinates place them -- but
         # only where they fall inside the township boundary.
         "use_record_coords": True,
+        # Routes 537, 33 and 527A run along the township line, so crashes on them
+        # often plot just across it. 138 of 2019-2023's do within 60 m; past that
+        # the coordinates are scattered or plainly wrong.
+        "boundary_margin_m": 60,
+        # A default filled in mid-township: 2019-2022 records on a dozen
+        # unrelated roads all carry it.
+        "placeholder_coords": [(40.2015, -74.4291)],
         # I-195 has a ref in OSM but may have no name; index it by its ref.
         "unnamed_routes": True,
     },

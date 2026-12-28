@@ -98,8 +98,8 @@ def route_ref(tok, known=()):
 
 
 def display_name(road):
-    """A road OSM knows only by its ref, as people write it: "I 195" -> "I-195"."""
-    return re.sub(r"^I (\d+)$", r"I-\1", road)
+    """A route as people write it: "I 195" -> "I-195", titlecased "Nj 33" -> "NJ 33"."""
+    return re.sub(r"\bNj (?=\d)", "NJ ", re.sub(r"^I (\d+)$", r"I-\1", road))
 
 
 def in_rings(lat, lng, rings):
@@ -112,6 +112,22 @@ def in_rings(lat, lng, rings):
     return inside
 
 
+def metres_to_rings(lat, lng, rings):
+    """Distance from a point to the nearest edge of the boundary's rings."""
+    best = math.inf
+    for ring in rings:
+        for p, q in zip(ring, ring[1:]):
+            # each end as (east, north) metres from the point
+            x1, y1, x2, y2 = (f for e in (p, q) for f in (
+                (e[1] - lng) * 111320.0 * math.cos(math.radians(lat)),
+                (e[0] - lat) * 111320.0))
+            dx, dy = x2 - x1, y2 - y1
+            length2 = dx * dx + dy * dy
+            t = max(0.0, min(1.0, -(x1 * dx + y1 * dy) / length2)) if length2 else 0.0
+            best = min(best, math.hypot(x1 + t * dx, y1 + t * dy))
+    return best
+
+
 class Streets:
     """The town's OSM street and junction index."""
 
@@ -120,6 +136,7 @@ class Streets:
         self.streets = d["streets"]
         self.boundary = d.get("boundary") or []
         self.bbox = town["bbox"]
+        self.margin_m = town["boundary_margin_m"]
         self.name_alias = town["name_alias"]
         self.lines = d.get("lines", {})
         self.intersections = d["intersections"]
@@ -153,9 +170,12 @@ class Streets:
         self.unresolved = collections.Counter()
 
     def in_town(self, lat, lng):
-        """Inside the boundary, or the padded box where no boundary is on file."""
+        """Inside the boundary (or within the town's margin of it), or the padded
+        box where no boundary is on file."""
         if self.boundary:
-            return in_rings(lat, lng, self.boundary)
+            return in_rings(lat, lng, self.boundary) or (
+                self.margin_m > 0
+                and metres_to_rings(lat, lng, self.boundary) <= self.margin_m)
         s, w, n, e = self.bbox
         return s <= lat <= n and w <= lng <= e
 
@@ -336,6 +356,9 @@ def main():
             try:
                 rlat, rlng = float(g(p, 45)), -abs(float(g(p, 46)))
             except ValueError:
+                rlat = rlng = None
+            if rlat and (round(rlat, 4), round(rlng, 4)) in town["placeholder_coords"]:
+                stats["placeholder_coords"] += 1
                 rlat = rlng = None
             mm, dd, yy = g(p, 3).split("/")
             t = g(p, 5).zfill(4)
