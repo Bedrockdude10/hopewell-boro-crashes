@@ -15,12 +15,18 @@ Usage:
   python3 pull_njdot.py --years 2021 2022 --out njdot_hopewell.csv [--geocode]
   python3 pull_njdot.py --town millstone-twp --years 2021 2022 --out millstone.csv
 """
-import argparse, csv, io, os, sys, time, urllib.parse, urllib.request, zipfile
+import argparse, csv, hashlib, io, os, sys, time, urllib.parse, urllib.request, zipfile
 
 from towns import TOWNS, add_town_arg
 
 BASE = "https://www.state.nj.us/transportation/refdata/accident"
 UA = "hopewell-crash-map/1.0"
+
+# Files NJDOT has taken down (404 since 2026-12), by md5, from the copy the
+# hopewell-valley-crashes repo keeps in its DVC store. The md5 is that of the .dvc
+# file there, so a download that matches it is NJDOT's original zip.
+MIRROR = "https://nj-crashes.s3.amazonaws.com/.dvc/files/md5"
+MIRRORED = {("Monmouth", 2023): "9674a10d179beddf35d42e0f75c334cf"}
 
 # 0-based comma-field indices (validated against CrashTable.pdf + real records)
 I_KEY, I_MUNI, I_DATE, I_TIME = 0, 2, 3, 5
@@ -34,9 +40,14 @@ SEVERITY = {"F": "fatal", "I": "injury", "P": "property_damage"}
 
 def fetch_year(county, year, save_dir):
     url = f"{BASE}/{year}/{county}{year}Accidents.zip"
+    md5 = MIRRORED.get((county, year))
+    if md5:
+        url = f"{MIRROR}/{md5[:2]}/{md5[2:]}"
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     try:
         raw = urllib.request.urlopen(req, timeout=60).read()
+        if md5 and hashlib.md5(raw).hexdigest() != md5:
+            raise ValueError("mirror copy does not match its md5")
     except Exception as e:
         print(f"  {year}: FETCH FAILED ({e}) — skipping", file=sys.stderr)
         return []

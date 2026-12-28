@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Rebuild the Millstone map's data: roads and boundary from OpenStreetMap, crash
 # records from NJDOT, then place every crash. Needs only python3 and network
-# access to www.state.nj.us and overpass-api.de.
+# access to www.state.nj.us, nj-crashes.s3.amazonaws.com (2023) and an Overpass
+# server (build_streets.py tries three).
 #
 #   millstone/build.sh                 # the default years
 #   millstone/build.sh 2020 2021       # just these

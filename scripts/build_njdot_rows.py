@@ -50,6 +50,9 @@ CT = {
     "15": ("other", "collision with a non-fixed object"), "16": ("other", "railcar collision"),
 }
 SEV = {"F": ("fatal", "Fatal"), "I": ("injury", "Injury"), "P": ("property_damage", "Property-damage")}
+# Junctions this close together are one place (an interchange, a divided road).
+SAME_PLACE_M = 400
+
 DIRDEG = {"N": (1, 0), "S": (-1, 0), "E": (0, 1), "W": (0, -1)}
 
 
@@ -82,13 +85,15 @@ def route_ref(tok, known=()):
     """
     t = re.sub(r"[^A-Z0-9 ]", " ", tok.upper())
     t = re.sub(r"\s+", " ", t).strip()
-    m = re.match(r"^(?:[A-Z]+ COUNTY|COUNTY(?: ROUTE| ROAD)?|CR|CO)\s+(\d+)", t)
+    # "ROUTE 527 ALTERNATE" is a different road from Route 527; OSM has it as 527A.
+    t = re.sub(r"\b(\d+) ALT(?:ERNATE)?\b", r"\1A", t)
+    m = re.match(r"^(?:[A-Z]+ COUNTY|COUNTY(?: ROUTE| ROAD| RD| HWY)?|CR|CO)\s+(\d+A?)\b", t)
     if m:
         return f"CR {m.group(1)}"
     m = re.match(r"^(?:INTERSTATE(?: HIGHWAY)?|I)\s*(\d+)", t)
     if m:
         return f"I {m.group(1)}"
-    m = re.match(r"^(?:STATE (?:HIGHWAY|ROUTE)|NJ STATE HIGHWAY|ROUTE|RT|NJ|SR|SH|US)\s+(\d+)", t)
+    m = re.match(r"^(?:STATE (?:HIGHWAY|ROUTE)|NJ STATE HIGHWAY|ROUTE|RT|NJ|SR|SH|US|R)\s+(\d+A?)\b", t)
     if m:
         for system in ("NJ", "US", "I", "CR"):
             if f"{system} {m.group(1)}" in known:
@@ -140,6 +145,8 @@ class Streets:
         self.name_alias = town["name_alias"]
         self.lines = d.get("lines", {})
         self.intersections = d["intersections"]
+        self.junction_nodes = d.get("junction_nodes", {})
+        self.nearest_junction = town["use_record_coords"]
         self.by_norm = {norm(n): n for n in self.streets}
         # Records routinely give the bare name where OSM splits a street into
         # directional halves ("GREENWOOD AVE" for North/South Greenwood Avenue),
@@ -159,7 +166,7 @@ class Streets:
         self.by_ref = collections.defaultdict(list)
         for n, s in self.streets.items():
             # two routes sharing a road are one ref in OSM: "CR 524;CR 571"
-            for r in filter(None, (x.strip() for x in s.get("ref", "").split(";"))):
+            for r in s.get("refs") or filter(None, (x.strip() for x in s.get("ref", "").split(";"))):
                 self.by_ref[r].append(n)
         for r, names in town["ref_alias"].items():
             for n in names:
@@ -192,7 +199,7 @@ class Streets:
         if not tok:
             return [], []
         names, refs = [], []
-        for part in [x.strip() for x in re.split(r"[/;]", tok) if x.strip()]:
+        for part in [x.strip() for x in re.split(r"[/;()]", tok) if x.strip()]:
             r = route_ref(part, self.by_ref)
             if r:
                 if r not in refs:
@@ -209,6 +216,9 @@ class Streets:
                 got, why = list(self.by_undirected[k]), "  (either half)"
             elif self.by_stem.get(stem):
                 got, why = list(self.by_stem[stem]), "  (suffix differs)"
+            elif len(k) >= 5 and len(pre := [n for q, n in self.by_norm.items()
+                                             if q.startswith(k)]) == 1:
+                got, why = pre, "  (cut short)"     # the field is fixed-width
             else:                               # near-match for hand-entry typos
                 close = difflib.get_close_matches(k, list(self.by_norm), n=1, cutoff=0.86)
                 if not close:
@@ -280,7 +290,21 @@ class Streets:
             return None                        # wrong way, or the road ran out
         return round(cur[0], 6), round(cur[1], 6)
 
-    def junction(self, a_names, b_names):
+    def best_label(self, res, expanded, lat, lng):
+        """The streets a field could mean, the one to name in the label first."""
+        names, refs = res
+        if names or not refs:
+            return expanded
+        if not lat:
+            return [refs[0]]
+        return sorted(expanded, key=lambda n: self.metres_off(lat, lng, [n])) or [refs[0]]
+
+    def metres_off(self, lat, lng, names):
+        """Distance from a point to the nearest of these streets; inf if none is known."""
+        return min((metres_to_rings(lat, lng, self.lines[n])
+                    for n in names if n in self.lines), default=math.inf)
+
+    def junction(self, a_names, b_names, near=None, named=()):
         """First (a, b) pair that actually meets -> its junction coords.
 
         Also records which pair matched (`last_junction_a` / `_b`): the first is
@@ -288,7 +312,35 @@ class Streets:
         must be built from -- a_names[0] can be a different CR 518 candidate
         entirely, which labelled a crash at East Broad & South Maple as being on
         Louellen Street, at the opposite end of the borough.
+
+        Where the town's record coordinates are usable, `near` is the record's own
+        point and picks among junctions the fields fit equally well: Route 571
+        meets Route 524 at both ends of the stretch they share, 1.6 km apart.
+        `named` holds the streets the fields name outright; a pair of those beats
+        one reached only through a route number. With no usable point, junctions
+        too far apart to be one place are a coin toss, so none is chosen.
         """
+        self.ambiguous = False
+        if self.nearest_junction:
+            found = []
+            for a in a_names:
+                for b in b_names:
+                    key = "|".join(sorted((a, b)))
+                    # "Stage Coach Road" and "Stagecoach Road" are one road
+                    if norm(a) == norm(b) or key not in self.intersections:
+                        continue
+                    for nd in self.junction_nodes.get(key) or [self.intersections[key]]:
+                        found.append((-(a in named) - (b in named),
+                                      metres(nd, near) if near else 0, a, b, nd))
+            if not found:
+                return None
+            best = min(found, key=lambda f: f[:2])
+            _, _, self.last_junction_a, self.last_junction_b, nd = best
+            if not near and any(f[0] == best[0] and metres(f[4], nd) > SAME_PLACE_M
+                                for f in found):
+                self.ambiguous = True
+                return None
+            return nd[0], nd[1]
         for a in a_names:
             for b in b_names:
                 if a == b:
@@ -373,12 +425,14 @@ def main():
                 dist_ft = 0.0
             at_int = unit == "AT" or not dist_ft
 
-            a_names = st.expand(*st.resolve(loc_raw))
-            b_names = st.expand(*st.resolve(cross_raw))
+            a_res, b_res = st.resolve(loc_raw), st.resolve(cross_raw)
+            a_names, b_names = st.expand(*a_res), st.expand(*b_res)
+            near = (rlat, rlng) if rlat and st.in_town(rlat, rlng) else None
 
             lat = lng = ""
             on_street = ""
-            hit = st.junction(a_names, b_names)
+            hit = st.junction(a_names, b_names, near, a_res[0] + b_res[0])
+            stats["ambiguous_junction"] += st.ambiguous
             if hit:
                 lat, lng = hit
                 on_street = st.last_junction_a
@@ -424,6 +478,12 @@ def main():
                     # Both answers exist: how far apart they are says how far
                     # to trust the coordinates where they are the only answer.
                     apart.append(metres((lat, lng), (rlat, rlng)))
+                elif not lat and (town["max_off_road_m"]
+                                  < st.metres_off(rlat, rlng, a_names + b_names) < math.inf):
+                    # The record contradicts itself, and nothing says which half is right.
+                    stats["coords_off_named_road"] += 1
+                    print(f"  {case:17} OFF ITS ROAD ({rlat}, {rlng}) {loc_raw} / {cross_raw}",
+                          file=sys.stderr)
                 elif not lat:
                     lat, lng = round(rlat, 6), round(rlng, 6)
                     stats["record_coords"] += 1
@@ -448,12 +508,19 @@ def main():
             # junction matched, not a_names[0]. The raw fields say "MERCER COUNTY
             # 654", "CR 569" and "PRINCETON AV"; titlecasing those leaks
             # "near Cr 569" into the popup.
+            if town["use_record_coords"] and not hit:
+                # A route number alone covers several streets. Say the one the pin
+                # is on, or with no pin, the route itself.
+                a_names = st.best_label(a_res, a_names, lat, lng)
+                b_names = st.best_label(b_res, b_names, lat, lng)
             road_label = (on_street or (a_names[0] if a_names else "")
                           or titlecase(loc_raw.split("/")[0]))
             shown_ref = town["ref_in_label"].get(st.streets.get(road_label, {}).get("ref"))
             if shown_ref:
                 road_label += f" ({shown_ref})"
-            cross_label = (st.last_junction_b if hit else "") or (b_names[0] if b_names else "") or (
+            # the offset may have been walked along the cross street instead
+            cross_hit = st.last_junction_a if on_street == st.last_junction_b else st.last_junction_b
+            cross_label = (cross_hit if hit else "") or (b_names[0] if b_names else "") or (
                 titlecase(re.sub(r"ROUTE \d+ / ", "", cross_raw).split(" / ")[0]) if cross_raw else "")
             road_label, cross_label = display_name(road_label), display_name(cross_label)
             loc_label = (f"{road_label} & {cross_label}" if at_int

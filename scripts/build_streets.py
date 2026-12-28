@@ -16,7 +16,7 @@ like "N GREENWOOD AVE" or "CR 569" be matched without a hand-written alias.
 
 Pass --refresh (or delete data/osm_ways.json) to re-query Overpass.
 """
-import argparse, collections, json, os, sys, urllib.parse, urllib.request
+import argparse, collections, json, os, sys, time, urllib.parse, urllib.request
 
 from towns import TOWNS, add_town_arg
 
@@ -37,7 +37,7 @@ def jurisdiction(ref, local="borough"):
     return local
 
 
-def overpass_query(rel, lookup=None, unnamed_routes=False):
+def overpass_query(rel, lookup=None, unnamed_routes=False, margin_m=0):
     """The Overpass query for one town's boundary and roads.
 
     Scope by RELATION, never by bare name. There are Hopewells in Pennsylvania,
@@ -46,6 +46,10 @@ def overpass_query(rel, lookup=None, unnamed_routes=False):
     IL 29 and NS 374 alongside the borough's. Where no relation id is on file,
     `lookup` finds it inside one named New Jersey county, and main() stops unless
     exactly one relation comes back.
+
+    `margin_m` also fetches roads that only come within that distance of the
+    boundary: where a road runs along the town line, half its cross streets are
+    in the next town and would otherwise have no junction.
     """
     if rel:
         find = f'rel({int(rel)})->.town;'
@@ -55,16 +59,22 @@ def overpass_query(rel, lookup=None, unnamed_routes=False):
                 'map_to_area->.county;'
                 'rel(area.county)[boundary=administrative][admin_level=8]'
                 f'[name~"{lookup["name"]}"]->.town;')
-    roads = 'way(area.a)[highway][name];'
-    if unnamed_routes:
-        roads = f'({roads}way(area.a)[highway][ref];);'
+    where = ['area.a'] + ([f'around.edge:{int(margin_m)}'] if margin_m else [])
+    keys = ['name'] + (['ref'] if unnamed_routes else [])
+    roads = "".join(f'way({w})[highway][{k}];' for w in where for k in keys)
+    if len(where) * len(keys) > 1:
+        roads = f'({roads});'
+    if margin_m:
+        roads = 'way(r.town)->.edge;' + roads
     return ('[out:json][timeout:120];' + find + '.town out geom;'
             '.town map_to_area->.a;' + roads + 'out geom;')
 
 
 def overpass(q):
     last = None
-    for attempt in range(6):
+    for attempt in range(9):
+        if attempt and attempt % len(ENDPOINTS) == 0:
+            time.sleep(15 * attempt // len(ENDPOINTS))      # all were busy; let them clear
         ep = ENDPOINTS[attempt % len(ENDPOINTS)]
         try:
             data = urllib.request.urlopen(urllib.request.Request(
@@ -74,7 +84,7 @@ def overpass(q):
         except Exception as e:
             last = e
             print(f"    [{ep.split('/')[2]}] {str(e)[:60]}", file=sys.stderr)
-    sys.exit(f"Overpass failed after 6 attempts: {last}")
+    sys.exit(f"Overpass failed after 9 attempts: {last}")
 
 
 def main():
@@ -91,7 +101,8 @@ def main():
 
     if args.refresh or not os.path.exists(args.cache):
         print(f"Querying Overpass for {town['label']}...", file=sys.stderr)
-        raw = overpass(overpass_query(rel, town.get("osm_lookup"), town["unnamed_routes"]))
+        raw = overpass(overpass_query(rel, town.get("osm_lookup"), town["unnamed_routes"],
+                                      town["road_margin_m"]))
         os.makedirs(os.path.dirname(args.cache) or ".", exist_ok=True)
         json.dump(raw, open(args.cache, "w"))
     else:
@@ -125,6 +136,9 @@ def main():
         if prev is None or (ref and not prev.get("ref")):
             streets[name] = {"ref": ref, "highway": t.get("highway", ""),
                              "jurisdiction": jurisdiction(ref, town["local_jurisdiction"])}
+        for r in filter(None, (x.strip() for x in ref.split(";"))):
+            if r not in streets[name].setdefault("refs", []):
+                streets[name]["refs"].append(r)
         lines[name].append([[round(g["lat"], 6), round(g["lon"], 6)] for g in w["geometry"]])
         for nd, g in zip(w.get("nodes", []), w["geometry"]):
             coord[nd] = (g["lat"], g["lon"])
@@ -190,9 +204,11 @@ def main():
            # "1584 ft E of Windsor Way" can be walked ALONG the roadway instead
            # of dead-reckoned in a straight cardinal line off the junction
            "lines": lines,
-           # keep only the first node of each pair; junctions with several shared
-           # nodes (a wide mouth) are one intersection for our purposes
-           "intersections": {k: v[0] for k, v in sorted(inter.items())}}
+           # the first node of each pair, which is all a pair that meets once needs
+           "intersections": {k: v[0] for k, v in sorted(inter.items())},
+           # every node, for pairs that meet more than once: a loop road, or two
+           # routes that join and part again kilometres apart
+           "junction_nodes": {k: v for k, v in sorted(inter.items()) if len(v) > 1}}
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     json.dump(out, open(args.out, "w"), indent=1)
 
