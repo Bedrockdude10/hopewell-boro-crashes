@@ -28,7 +28,9 @@ python3 "$scripts/build_streets.py" --town millstone-twp \
 python3 "$scripts/build_njdot_rows.py" --town millstone-twp \
   --streets streets.json --out crashes.csv
 python3 "$scripts/export_boundary.py" streets.json boundary.geojson
+python3 "$scripts/export_intersections.py" --town millstone-twp \
+  streets.json intersections.json
 
 # Only replace what the site reads once every step has worked.
-cp crashes.csv boundary.geojson "$here/data/"
+cp crashes.csv boundary.geojson intersections.json "$here/data/"
 echo "Updated millstone/data/. Preview: python3 -m http.server, then /millstone/" >&2

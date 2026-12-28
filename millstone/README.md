@@ -11,7 +11,8 @@ millstone/build.sh              # 2019-2023
 millstone/build.sh 2020 2021    # or chosen years
 ```
 
-It writes `data/crashes.csv` and `data/boundary.geojson`; commit both. Before you
+It writes `data/crashes.csv`, `data/boundary.geojson` and `data/intersections.json`;
+commit all three. Before you
 do, read the summary it prints. "Unresolved road tokens" are road names NJDOT
 uses that OpenStreetMap does not; add them under `millstone-twp` in
 `scripts/towns.py` as `name_alias` or `ref_alias`.
@@ -38,6 +39,32 @@ Overpass servers are often busy; if the street step gives up, run it again later
 - 11 pins are still more than 200 m from the road in the record's location field.
   Most were measured along the cross street instead.
 
+## Most dangerous intersections
+
+The list on the right ranks intersections by crashes within 250 ft (76 m), each
+crash counted once at its nearest one. The page computes it from the same CSV as
+the pins, so it updates with the data.
+
+| | Fatal | Injury | Property damage |
+|---|---|---|---|
+| Vehicle only | 4 | 2 | 0.5 |
+| Pedestrian or cyclist | 12 | 6 | 2 |
+
+These are the weights the Hopewell map's repaving list uses (`DANGER_POINTS` in
+`index.html`). NJDOT's file has one injury level, so serious and minor injuries
+count the same. Nothing adjusts for traffic volume.
+
+With 2019-2023 data the same three intersections lead at a 40, 76 or 100 m radius
+and with injuries weighted more heavily. Fourth to seventh are within 2.5 points,
+and those choices reorder them.
+
+- The 148 unplaced crashes are left out. Matching them to these intersections by
+  route milepost keeps the same five, with fourth and fifth swapped. Neither
+  unplaced fatal crash is at one of the five.
+- Junctions within 30 m of each other count as one. Millstone Road at NJ 33 (seventh,
+  25) and Bergen Mills Road at Old Route 33 (6, one fatal) are about 120 m apart, so
+  they stay separate; counted as one place they would rank fourth.
+
 ## How it differs from the Hopewell map
 
 | | Hopewell Borough | Millstone Township |
@@ -46,7 +73,8 @@ Overpass servers are often busy; if the street step gives up, run it again later
 | Placing a crash | the junction it names | the junction it names, else the record's own coordinates if inside the township and near a road it names |
 | Pins | every crash its own pin | nearby crashes grouped, ring = the worst severity |
 | Township outline | none | drawn |
-| Crosswalk layer, repaving list | from the 2026 walking survey | none: Millstone has not been surveyed |
+| Crosswalk layer | from the 2026 walking survey | none: Millstone has not been surveyed |
+| Top-5 list | repaving priority: crosswalk condition, crashes, paving dates | most dangerous intersections: crashes only |
 
 The township has no police department of its own; State Police cover it.
 
