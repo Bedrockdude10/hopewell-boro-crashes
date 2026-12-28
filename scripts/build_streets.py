@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the street/intersection index the crash map places its pins from.
 
-ONE Overpass query for the whole borough (cached to data/osm_ways.json), then
+ONE Overpass query for the whole town (cached to data/osm_ways.json), then
 every intersection is computed locally by looking for OSM nodes shared by two
 differently-named ways.
 
@@ -11,11 +11,14 @@ node rather than a geocoder's guess. It also gives build_njdot_rows.py the
 canonical list of borough street names, which is what lets a raw NJDOT token
 like "N GREENWOOD AVE" or "CR 569" be matched without a hand-written alias.
 
-  python3 scripts/build_streets.py --osm-relation 170949
+  python3 scripts/build_streets.py                        # Hopewell Borough
+  python3 scripts/build_streets.py --town millstone-twp
 
 Pass --refresh (or delete data/osm_ways.json) to re-query Overpass.
 """
 import argparse, collections, json, os, sys, urllib.parse, urllib.request
+
+from towns import TOWNS, add_town_arg
 
 UA = "hopewell-crash-map/1.0 (+github.com/bedrockdude10)"
 ENDPOINTS = ["https://overpass-api.de/api/interpreter",
@@ -25,24 +28,41 @@ ENDPOINTS = ["https://overpass-api.de/api/interpreter",
 
 # OSM ref prefix -> who maintains it. Broad Street is CR 518, a COUNTY road, so
 # most of the borough's crashes are Mercer County's to fix, not the borough's.
-def jurisdiction(ref):
+def jurisdiction(ref, local="borough"):
     r = (ref or "").upper()
     if r.startswith(("NJ ", "US ", "I ")):
         return "state"
     if r.startswith("CR "):
         return "county"
-    return "borough"
+    return local
 
 
-def overpass(rel):
-    # Scope by RELATION ID, not by name. There are Hopewells in Pennsylvania,
-    # Illinois and Nova Scotia; area[name="Hopewell"] matches every one of them
-    # and Overpass silently UNIONS them, so a name query returns streets tagged
-    # PA 641, IL 29 and NS 374 alongside the borough's. 170949 is Hopewell
-    # Borough, Mercer County, NJ.
-    q = ('[out:json][timeout:120];'
-         f'area({3600000000 + int(rel)})->.a;'
-         'way(area.a)[highway][name];out geom;')
+def overpass_query(rel, lookup=None, unnamed_routes=False):
+    """The Overpass query for one town's boundary and roads.
+
+    Scope by RELATION, never by bare name. There are Hopewells in Pennsylvania,
+    Illinois and Nova Scotia; area[name="Hopewell"] matches every one of them and
+    Overpass silently UNIONS them, so a name query returns streets tagged PA 641,
+    IL 29 and NS 374 alongside the borough's. Where no relation id is on file,
+    `lookup` finds it inside one named New Jersey county, and main() stops unless
+    exactly one relation comes back.
+    """
+    if rel:
+        find = f'rel({int(rel)})->.town;'
+    else:
+        find = ('area["ISO3166-2"="US-NJ"][admin_level=4]->.nj;'
+                f'rel(area.nj)[boundary=administrative][admin_level=6][name="{lookup["county"]}"];'
+                'map_to_area->.county;'
+                'rel(area.county)[boundary=administrative][admin_level=8]'
+                f'[name~"{lookup["name"]}"]->.town;')
+    roads = 'way(area.a)[highway][name];'
+    if unnamed_routes:
+        roads = f'({roads}way(area.a)[highway][ref];);'
+    return ('[out:json][timeout:120];' + find + '.town out geom;'
+            '.town map_to_area->.a;' + roads + 'out geom;')
+
+
+def overpass(q):
     last = None
     for attempt in range(6):
         ep = ENDPOINTS[attempt % len(ENDPOINTS)]
@@ -59,24 +79,38 @@ def overpass(rel):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--osm-relation", default="170949",
-                    help="OSM relation id of the municipality boundary")
+    add_town_arg(ap)
+    ap.add_argument("--osm-relation",
+                    help="OSM relation id of the municipality boundary; overrides --town")
     ap.add_argument("--cache", default="data/osm_ways.json")
     ap.add_argument("--out", default="data/streets.json")
     ap.add_argument("--refresh", action="store_true")
     args = ap.parse_args()
+    town = TOWNS[args.town]
+    rel = args.osm_relation or town["osm_relation"]
 
     if args.refresh or not os.path.exists(args.cache):
-        print(f"Querying Overpass for relation {args.osm_relation}...", file=sys.stderr)
-        raw = overpass(args.osm_relation)
+        print(f"Querying Overpass for {town['label']}...", file=sys.stderr)
+        raw = overpass(overpass_query(rel, town.get("osm_lookup"), town["unnamed_routes"]))
         os.makedirs(os.path.dirname(args.cache) or ".", exist_ok=True)
         json.dump(raw, open(args.cache, "w"))
     else:
         raw = json.load(open(args.cache))
         print(f"Using cached {args.cache} (--refresh to re-query)", file=sys.stderr)
 
+    # Caches written before the boundary was part of the query have no relation.
+    rels = [e for e in raw.get("elements", []) if e.get("type") == "relation"]
+    if len(rels) > 1 or (not rels and not rel):
+        sys.exit(f"Expected one boundary for {town['label']}, found "
+                 f"{[(r['id'], r.get('tags', {}).get('name')) for r in rels]}")
+    if rels:
+        rel = str(rels[0]["id"])
+
+    def road_name(t):
+        return t.get("name") or (t.get("ref") if town["unnamed_routes"] else None)
+
     ways = [e for e in raw.get("elements", [])
-            if e.get("type") == "way" and e.get("geometry") and e.get("tags", {}).get("name")]
+            if e.get("type") == "way" and e.get("geometry") and road_name(e.get("tags", {}))]
     if not ways:
         sys.exit("No named ways with geometry in the Overpass response.")
 
@@ -84,13 +118,13 @@ def main():
     streets, lines = {}, collections.defaultdict(list)
     for w in ways:
         t = w["tags"]
-        name, ref = t["name"], t.get("ref", "")
+        name, ref = road_name(t), t.get("ref", "")
         prev = streets.get(name)
         # A street's ref/class can differ per way; keep the one that carries a
         # ref, since that is what decides jurisdiction.
         if prev is None or (ref and not prev.get("ref")):
             streets[name] = {"ref": ref, "highway": t.get("highway", ""),
-                             "jurisdiction": jurisdiction(ref)}
+                             "jurisdiction": jurisdiction(ref, town["local_jurisdiction"])}
         lines[name].append([[round(g["lat"], 6), round(g["lon"], 6)] for g in w["geometry"]])
         for nd, g in zip(w.get("nodes", []), w["geometry"]):
             coord[nd] = (g["lat"], g["lon"])
@@ -140,7 +174,16 @@ def main():
 
     lines = {k: stitch(v) for k, v in sorted(lines.items())}
 
-    out = {"osm_relation": args.osm_relation,
+    # The boundary's outer rings, for "is this point in town?" and the map outline.
+    boundary = stitch([[[round(g["lat"], 6), round(g["lon"], 6)] for g in m["geometry"]]
+                       for r in rels for m in r.get("members", [])
+                       if m.get("type") == "way" and m.get("role") in ("outer", "")
+                       and m.get("geometry")])
+    if any(ring[0] != ring[-1] for ring in boundary):
+        sys.exit("The boundary did not close into rings; re-run with --refresh.")
+
+    out = {"osm_relation": rel,
+           "boundary": boundary,
            "attribution": "Road geometry (c) OpenStreetMap contributors, ODbL",
            "streets": streets,
            # every centreline polyline per street, so an offset recorded as

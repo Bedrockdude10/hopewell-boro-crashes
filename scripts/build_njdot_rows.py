@@ -7,7 +7,7 @@ distance+direction from the cross street, and writes a factual description.
 Outputs a CSV in the site schema.
 
 Reads every "*Accidents.txt" in --datadir. Locations come from resolving the two
-road-name fields against the borough's OSM street/intersection index
+road-name fields against the town's OSM street/intersection index
 (data/streets.json, from build_streets.py) and taking the real junction node.
 geocode_cache.json is still consulted as a fallback for junctions OSM does not
 have, and manual_overrides.json ({case_id: [lat, lng]}) places the rest.
@@ -16,8 +16,14 @@ Mercer's NJDOT lat/lng are not usable for placement -- only 1 of the borough's
 2021-22 records carries a pair, and that one is ~24 km off. They ARE used as a
 sanity check: two records filed as HOPEWELL BORO carry coordinates in Hopewell
 TOWNSHIP (Mercer and Cumberland), and --drop-outside discards those.
+
+What differs per town (names, codes, aliases, whether a record's own coordinates
+may place it) is in towns.py; pick one with --town.
 """
 import argparse, collections, csv, difflib, glob, json, math, os, re, sys
+
+from pull_njdot import in_town
+from towns import TOWNS, add_town_arg
 
 ABBR = {" AVE": " Avenue", " ST": " Street", " RD": " Road", " PL": " Place",
         " DR": " Drive", " LN": " Lane", " CT": " Court", " PK": " Park"}
@@ -30,22 +36,7 @@ SUFFIX = {"AVE": "AVENUE", "AV": "AVENUE", "ST": "STREET", "RD": "ROAD",
           "PKWY": "PARKWAY", "HWY": "HIGHWAY", "N": "NORTH", "S": "SOUTH",
           "E": "EAST", "W": "WEST"}
 
-# Refs the records use that OSM does not tag on the roadway itself. Mercer
-# County 654 is West Broad Street: record HB2020-001117 names "CR 654 / W BROAD
-# ST" in a single field, and every other CR 654 record's cross street (N/S
-# Lanning, Eaton/Ege, Windsor Way) meets West Broad Street in OSM.
-REF_ALIAS = {"CR 654": ["West Broad Street"]}
-
-# Roads the records name by their out-of-borough name. CR 518 is called
-# Hopewell-Wertsville Road west of the borough line and West Broad Street
-# inside it, so a borough record naming the former means the west end.
-NAME_ALIAS = {"HOPEWELLWERTSVILLEROAD": ["West Broad Street"]}
-
 DIRWORD = ("NORTH", "SOUTH", "EAST", "WEST")
-
-# Hopewell Borough's bounding box, padded. Only used to reject records filed
-# under the borough whose own coordinates put them somewhere else entirely.
-BBOX = (40.375, -74.785, 40.400, -74.745)
 
 # NJTR-1 crash type code -> (schema crash_type, description phrase)
 CT = {
@@ -78,30 +69,58 @@ def norm(s):
     return "".join(SUFFIX.get(w, w) for w in s.split())
 
 
-def route_ref(tok):
+def route_ref(tok, known=()):
     """A road token that names a numbered route -> its OSM-style ref, else "".
 
     Covers every spelling the records use: "ROUTE 518", "CR 569",
-    "MERCER COUNTY 654", "ROUTE 569 / PRINCETON AVE".
+    "MERCER COUNTY 654", "ROUTE 569 / PRINCETON AVE", "INTERSTATE 195".
+
+    "ROUTE 33" does not say whether the route is a state or a county one, so it
+    is matched against `known`, the refs OSM has in the town: whichever system
+    carries that number there. With no match it is taken as a county road, which
+    every numbered route through Hopewell Borough is (518, 569).
     """
     t = re.sub(r"[^A-Z0-9 ]", " ", tok.upper())
     t = re.sub(r"\s+", " ", t).strip()
-    m = re.match(r"^(?:MERCER COUNTY|COUNTY ROUTE|CR|CO)\s+(\d+)", t)
+    m = re.match(r"^(?:[A-Z]+ COUNTY|COUNTY(?: ROUTE| ROAD)?|CR|CO)\s+(\d+)", t)
     if m:
         return f"CR {m.group(1)}"
-    m = re.match(r"^(?:ROUTE|RT|NJ|SR)\s+(\d+)", t)
+    m = re.match(r"^(?:INTERSTATE(?: HIGHWAY)?|I)\s*(\d+)", t)
     if m:
-        # Every numbered route through the borough is a county road (518, 569).
+        return f"I {m.group(1)}"
+    m = re.match(r"^(?:STATE (?:HIGHWAY|ROUTE)|NJ STATE HIGHWAY|ROUTE|RT|NJ|SR|SH|US)\s+(\d+)", t)
+    if m:
+        for system in ("NJ", "US", "I", "CR"):
+            if f"{system} {m.group(1)}" in known:
+                return f"{system} {m.group(1)}"
         return f"CR {m.group(1)}"
     return ""
 
 
-class Streets:
-    """The borough's OSM street and junction index."""
+def display_name(road):
+    """A road OSM knows only by its ref, as people write it: "I 195" -> "I-195"."""
+    return re.sub(r"^I (\d+)$", r"I-\1", road)
 
-    def __init__(self, path):
+
+def in_rings(lat, lng, rings):
+    """Even-odd point-in-polygon over the boundary's rings."""
+    inside = False
+    for ring in rings:
+        for (y1, x1), (y2, x2) in zip(ring, ring[1:]):
+            if (y1 > lat) != (y2 > lat) and lng < (x2 - x1) * (lat - y1) / (y2 - y1) + x1:
+                inside = not inside
+    return inside
+
+
+class Streets:
+    """The town's OSM street and junction index."""
+
+    def __init__(self, path, town):
         d = json.load(open(path))
         self.streets = d["streets"]
+        self.boundary = d.get("boundary") or []
+        self.bbox = town["bbox"]
+        self.name_alias = town["name_alias"]
         self.lines = d.get("lines", {})
         self.intersections = d["intersections"]
         self.by_norm = {norm(n): n for n in self.streets}
@@ -122,15 +141,23 @@ class Streets:
                 self.by_stem["".join(body[:-1])].append(n)
         self.by_ref = collections.defaultdict(list)
         for n, s in self.streets.items():
-            if s.get("ref"):
-                self.by_ref[s["ref"]].append(n)
-        for r, names in REF_ALIAS.items():
+            # two routes sharing a road are one ref in OSM: "CR 524;CR 571"
+            for r in filter(None, (x.strip() for x in s.get("ref", "").split(";"))):
+                self.by_ref[r].append(n)
+        for r, names in town["ref_alias"].items():
             for n in names:
                 if n in self.streets and n not in self.by_ref[r]:
                     self.by_ref[r].append(n)
         self.subs = {}
         self.last_junction_a = self.last_junction_b = ""
         self.unresolved = collections.Counter()
+
+    def in_town(self, lat, lng):
+        """Inside the boundary, or the padded box where no boundary is on file."""
+        if self.boundary:
+            return in_rings(lat, lng, self.boundary)
+        s, w, n, e = self.bbox
+        return s <= lat <= n and w <= lng <= e
 
     def resolve(self, tok):
         """A raw NJDOT road token -> (street names, route refs).
@@ -146,7 +173,7 @@ class Streets:
             return [], []
         names, refs = [], []
         for part in [x.strip() for x in re.split(r"[/;]", tok) if x.strip()]:
-            r = route_ref(part)
+            r = route_ref(part, self.by_ref)
             if r:
                 if r not in refs:
                     refs.append(r)
@@ -156,8 +183,8 @@ class Streets:
             stem = "".join(words[:-1]) if len(words) > 1 else ""
             if k in self.by_norm:
                 got, why = [self.by_norm[k]], ""
-            elif k in NAME_ALIAS:
-                got, why = list(NAME_ALIAS[k]), "  (alias)"
+            elif k in self.name_alias:
+                got, why = list(self.name_alias[k]), "  (alias)"
             elif self.by_undirected.get(k):
                 got, why = list(self.by_undirected[k]), "  (either half)"
             elif self.by_stem.get(stem):
@@ -275,17 +302,22 @@ def g(p, i):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--datadir", default=".")
-    ap.add_argument("--municipality-name", default="HOPEWELL BORO", help="value in the data file")
-    ap.add_argument("--municipality-label", default="Hopewell Borough", help="label written to output")
+    add_town_arg(ap)
+    ap.add_argument("--municipality-name", help="value in the data file; overrides --town")
+    ap.add_argument("--municipality-label", help="label written to output; overrides --town")
     ap.add_argument("--streets", default="streets.json")
     ap.add_argument("--cache", default="geocode_cache.json")
     ap.add_argument("--overrides", default="manual_overrides.json")
     ap.add_argument("--out", default="njdot_rows.csv")
     ap.add_argument("--drop-outside", action="store_true",
-                    help="discard records whose own coordinates fall outside the borough")
+                    help="discard records whose own coordinates fall outside the town")
     args = ap.parse_args()
+    town = TOWNS[args.town]
+    muni_name = args.municipality_name or town["muni_name"]
+    muni_code = None if args.municipality_name else town["muni_code"]
+    muni_label = args.municipality_label or town["label"]
 
-    st = Streets(args.streets)
+    st = Streets(args.streets, town)
     stats = collections.Counter()
     geocache = json.load(open(args.cache)) if os.path.exists(args.cache) else {}
     overrides = json.load(open(args.overrides)) if os.path.exists(args.overrides) else {}
@@ -293,11 +325,11 @@ def main():
     if not files:
         sys.exit(f"No *Accidents.txt found in {args.datadir}")
 
-    rows = []
+    rows, apart = [], []
     for path in files:
         for line in open(path, encoding="latin-1"):
             p = [c.strip() for c in line.split(",")]
-            if len(p) < 47 or p[2] != args.municipality_name:
+            if len(p) < 47 or not in_town(p, muni_name, muni_code):
                 continue
             case = g(p, 0)[8:]
 
@@ -312,7 +344,11 @@ def main():
             nveh = g(p, 18)
             loc_raw, cross_raw = g(p, 19), g(p, 38)
             dist, unit, direction = g(p, 35), g(p, 36), g(p, 37)
-            at_int = unit == "AT" or not dist
+            try:
+                dist_ft = float(dist) * (5280 if unit == "MI" else 1)
+            except ValueError:
+                dist_ft = 0.0
+            at_int = unit == "AT" or not dist_ft
 
             a_names = st.expand(*st.resolve(loc_raw))
             b_names = st.expand(*st.resolve(cross_raw))
@@ -335,13 +371,13 @@ def main():
                             break
                     if lat:
                         break
-            if lat and not at_int and dist:
+            if lat and not at_int:
                 # Which of the two roads the offset runs along is not always the
                 # one the "location" field named: "MERCER COUNTY 654, 1000 ft W
                 # of ROUTE 518 / LOUELLEN ST" is measured along Louellen. So try
                 # every candidate roadway and keep the one the recorded
                 # direction actually walks along.
-                d_m = float(dist) * 0.3048
+                d_m = dist_ft * 0.3048
                 walked = None
                 for cand in ([on_street] + [x for x in a_names + b_names if x != on_street]):
                     walked = st.walk(cand, (lat, lng), d_m, direction)
@@ -360,18 +396,25 @@ def main():
             if not lat and case in overrides:
                 lat, lng = overrides[case]
                 stats["manual_override"] += 1
+            if rlat and town["use_record_coords"] and st.in_town(rlat, rlng):
+                if hit:
+                    # Both answers exist: how far apart they are says how far
+                    # to trust the coordinates where they are the only answer.
+                    apart.append(metres((lat, lng), (rlat, rlng)))
+                elif not lat:
+                    lat, lng = round(rlat, 6), round(rlng, 6)
+                    stats["record_coords"] += 1
             if not lat:
                 # A record we could not place, whose OWN coordinates are far
-                # outside the borough, is misfiled rather than merely vague:
+                # outside the town, is misfiled rather than merely vague:
                 # both of these name roads (Cubby Hollow Rd, Washington
                 # Crossing Bridge Rd) that are in Hopewell TOWNSHIP. This test
                 # runs only after resolution failed, because Mercer's
                 # coordinates are junk even on good records -- HB2021-001232
                 # resolves to Broad St & Eaton Pl but claims to be 40 km away.
-                if rlat and not (BBOX[0] <= rlat <= BBOX[2]
-                                 and BBOX[1] <= rlng <= BBOX[3]):
-                    stats["outside_borough"] += 1
-                    print(f"  {case:17} OUTSIDE BOROUGH ({rlat}, {rlng}) "
+                if rlat and not st.in_town(rlat, rlng):
+                    stats["outside_town"] += 1
+                    print(f"  {case:17} OUTSIDE TOWN ({rlat}, {rlng}) "
                           f"{loc_raw} / {cross_raw}"
                           f"{' -- dropped' if args.drop_outside else ''}", file=sys.stderr)
                     if args.drop_outside:
@@ -384,13 +427,17 @@ def main():
             # "near Cr 569" into the popup.
             road_label = (on_street or (a_names[0] if a_names else "")
                           or titlecase(loc_raw.split("/")[0]))
-            if st.streets.get(road_label, {}).get("ref") == "CR 518":
-                road_label += " (Route 518)"
+            shown_ref = town["ref_in_label"].get(st.streets.get(road_label, {}).get("ref"))
+            if shown_ref:
+                road_label += f" ({shown_ref})"
             cross_label = (st.last_junction_b if hit else "") or (b_names[0] if b_names else "") or (
                 titlecase(re.sub(r"ROUTE \d+ / ", "", cross_raw).split(" / ")[0]) if cross_raw else "")
+            road_label, cross_label = display_name(road_label), display_name(cross_label)
             loc_label = (f"{road_label} & {cross_label}" if at_int
                          else f"{road_label} near {cross_label}") if cross_label else road_label
 
+            # 2023 onwards writes distances as "50.0"
+            dist_txt = "" if at_int else f"{float(dist):g} {'mi' if unit == 'MI' else 'ft'}"
             if schema_type in ("pedestrian", "bicycle"):
                 who = "a pedestrian" if schema_type == "pedestrian" else "a bicyclist"
                 desc = f"{sev_word} crash involving {who} and a vehicle on {road_label}"
@@ -398,12 +445,12 @@ def main():
                 veh_txt = f"{nveh} vehicles" if nveh and nveh != "1" else "a vehicle"
                 desc = f"{sev_word} {ct_phrase} involving {veh_txt} on {road_label}"
             if cross_label:
-                desc += f" {'at' if at_int else f'about {dist} ft {direction} of'} {cross_label}"
+                desc += f" {'at' if at_int else f'about {dist_txt} {direction} of'} {cross_label}"
             desc += ". (Source: NJDOT crash record.)"
 
             rows.append(dict(id=case, date=f"{yy}-{mm}-{dd}",
                              time=f"{t[:2]}:{t[2:]}" if t.strip("0") else "",
-                             municipality=args.municipality_label, location=loc_label,
+                             municipality=muni_label, location=loc_label,
                              lat=lat, lng=lng, crash_type=schema_type, severity=sev_schema,
                              description=desc, source_url=""))
             print(f"  {case:15} {schema_type:10} {sev_schema:15} "
@@ -417,6 +464,14 @@ def main():
     print(f"\nWrote {len(rows)} rows ({ok} placed, {len(rows) - ok} need coords) -> {args.out}",
           file=sys.stderr)
     print("placement: " + ", ".join(f"{k} {v}" for k, v in sorted(stats.items())), file=sys.stderr)
+    if apart:
+        apart.sort()
+        print(f"record coordinates vs. OSM placement, {len(apart)} crashes with both: "
+              f"median {apart[len(apart) // 2]:.0f} m apart, "
+              f"90% within {apart[int(len(apart) * 0.9)]:.0f} m", file=sys.stderr)
+    dupes = [k for k, v in collections.Counter(r["id"] for r in rows).items() if v > 1]
+    if dupes:
+        print(f"ids used more than once: {', '.join(dupes)}", file=sys.stderr)
     if st.subs:
         print("\nname substitutions:", file=sys.stderr)
         for k, v in sorted(st.subs.items()):

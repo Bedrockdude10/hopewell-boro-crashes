@@ -20,6 +20,9 @@ layer, which is static survey data stored in the repo.
 > the Broad/Greenwood signal (each keyed to the leg named in its report) so
 > every marker stays clickable.
 
+> **Millstone Township** has its own version of this map in
+> [`millstone/`](millstone/README.md). It shares the scripts but not the Sheet.
+
 ## 1. Set up the data source (Google Sheet)
 
 1. Open your Google Sheet, delete the old sample rows, and import `template.csv`
