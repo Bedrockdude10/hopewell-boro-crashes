@@ -26,7 +26,8 @@ UA = "hopewell-crash-map/1.0"
 # hopewell-valley-crashes repo keeps in its DVC store. The md5 is that of the .dvc
 # file there, so a download that matches it is NJDOT's original zip.
 MIRROR = "https://nj-crashes.s3.amazonaws.com/.dvc/files/md5"
-MIRRORED = {("Monmouth", 2023): "9674a10d179beddf35d42e0f75c334cf"}
+MIRRORED = {("Monmouth", 2023): "9674a10d179beddf35d42e0f75c334cf",
+            ("Mercer", 2023): "1deebedda10c6059afd69b73cea9219c"}
 
 # 0-based comma-field indices (validated against CrashTable.pdf + real records)
 I_KEY, I_MUNI, I_DATE, I_TIME = 0, 2, 3, 5

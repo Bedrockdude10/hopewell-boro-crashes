@@ -51,7 +51,7 @@ the pins, so it updates with the data.
 | Pedestrian or cyclist | 12 | 6 | 2 |
 
 These are the weights the Hopewell map's repaving list uses (`DANGER_POINTS` in
-`index.html`). NJDOT's file has one injury level, so serious and minor injuries
+`town-map/town.js`). NJDOT's file has one injury level, so serious and minor injuries
 count the same. Nothing adjusts for traffic volume.
 
 With 2019-2023 data the same three intersections lead at a 40, 76 or 100 m radius
@@ -80,4 +80,4 @@ The township has no police department of its own; State Police cover it.
 
 Crashes that could not be located stay in the CSV with blank coordinates, and the
 map says how many there are. To maintain the data from a Google Sheet as Hopewell
-does, see the comment above `DATA_URL` in `index.html`.
+does, see the comment above `DATA_URL` in `town-map/town.js`.

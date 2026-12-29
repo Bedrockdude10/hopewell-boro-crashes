@@ -1,0 +1,438 @@
+/* Shared by every town page (millstone/, hopewell-twp/, pennington/). */
+:root{
+  --paper:#F1F3EF;
+  --panel:#1F2E2B;
+  --panel-2:#283833;
+  --ink:#1C2321;
+  --ink-soft:#4B5750;
+  --line:#D8DDD4;
+  --sage:#8FA37E;
+  --bike:#2B6CB0;
+  --ped:#6B4C9A;
+  --vehicle:#B0562B;
+  --other:#5B6B73;
+  --fatal:#7A1F1F;
+  --injury:#C9622A;
+  --pdo:#8C9A93;
+  --radius:10px;
+  --shadow: 0 4px 18px rgba(28,35,33,0.16);
+}
+*{box-sizing:border-box;}
+html,body{height:100%;margin:0;}
+body{
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background:var(--paper);
+  color:var(--ink);
+}
+h1,h2,h3,.display{
+  font-family:"Space Grotesk", sans-serif;
+  letter-spacing:-0.01em;
+}
+.mono{
+  font-family:"IBM Plex Mono", monospace;
+}
+
+#app{
+  display:flex;
+  flex-direction:column;
+  height:100vh;
+  /* dvh so a phone's collapsing address bar can't push the sheet off-screen */
+  height:100dvh;
+}
+
+header{
+  background:var(--panel);
+  color:#EFF3EE;
+  padding:14px 20px;
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:6px 20px;
+  z-index:1000;
+  box-shadow: var(--shadow);
+}
+header .title-block{display:flex; align-items:baseline; gap:12px; flex-wrap:wrap;}
+header h1{font-size:19px; font-weight:600; margin:0; color:#fff;}
+header .subtitle{font-size:12.5px; color:#B9C4BC; margin:0;}
+header .demo-flag{
+  font-family:"IBM Plex Mono", monospace;
+  font-size:10.5px;
+  letter-spacing:0.06em;
+  text-transform:uppercase;
+  color:#F1D8B8;
+  background:rgba(201,98,42,0.18);
+  border:1px solid rgba(201,98,42,0.45);
+  padding:3px 8px;
+  border-radius:5px;
+  white-space:nowrap;
+}
+
+/* #main splits into the map plus, on narrow screens, the panel sheet. On wide
+   screens #panels is display:contents and the map is the only flow child, so
+   the same rules give a full-bleed map with overlays. */
+#main{
+  position:relative;
+  flex:1;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+}
+#map{
+  flex:1 1 auto;
+  min-height:0;
+  background:#E4E8E1;
+}
+
+/* .card is chrome only -- background, border, radius. Where a panel sits is
+   decided per breakpoint below, so neither layout has to undo the other. */
+.card{
+  background:rgba(255,255,255,0.96);
+  backdrop-filter:blur(6px);
+  border:1px solid var(--line);
+  border-radius:var(--radius);
+  box-shadow:var(--shadow);
+}
+
+/* ---- Panel sheet (narrow screens) -------------------------------------
+   The three big panels are in normal flow under the map instead of floating
+   over it, so they can be any height without ever covering the data. */
+#panels{
+  flex:0 0 auto;
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  max-height:44vh;
+  overflow-y:auto;
+  -webkit-overflow-scrolling:touch;
+  overscroll-behavior:contain;
+  background:var(--paper);
+  border-top:1px solid var(--line);
+  padding:0 12px 12px;
+  z-index:900;
+}
+#panels > .card{
+  box-shadow:none;
+  background:#fff;
+  padding:12px 14px;
+}
+#sheetToggle{
+  position:sticky;
+  top:0;
+  z-index:2;
+  display:flex;
+  align-items:center;
+  gap:10px;
+  width:100%;
+  padding:10px 2px 8px;
+  border:0;
+  background:var(--paper);
+  color:var(--ink-soft);
+  font:inherit;
+  font-size:12px;
+  text-transform:uppercase;
+  letter-spacing:0.07em;
+  font-weight:600;
+  cursor:pointer;
+  text-align:left;
+  user-select:none;
+  -webkit-tap-highlight-color:transparent;
+}
+#sheetToggle:focus-visible{
+  outline:2px solid var(--panel);
+  outline-offset:-2px;
+  border-radius:6px;
+}
+#sheetToggle .grip{
+  width:34px; height:4px;
+  border-radius:2px;
+  background:var(--line);
+  flex-shrink:0;
+}
+#sheetToggle .chev{
+  margin-left:auto;
+  font-size:11px;
+  transition:transform .15s ease;
+}
+/* Collapsing only means anything where the sheet is stacked over the map.
+   Same query as `stackedSheet` in the script -- one definition of "stacked". */
+@media (max-width:819px) and (orientation:portrait){
+  #app.sheet-collapsed #panels{
+    max-height:none;
+    overflow:visible;
+  }
+  #app.sheet-collapsed #panels > :not(#sheetToggle){display:none;}
+  #app.sheet-collapsed #sheetToggle .chev{transform:rotate(180deg);}
+}
+
+/* Transparent by default; only becomes a box in the floating layout. */
+#leftStack{display:contents;}
+
+#controls .check-grid{
+  display:grid;
+  grid-template-columns:repeat(2, minmax(0,1fr));
+  gap:0 12px;
+}
+#controls h2{
+  font-size:11px;
+  text-transform:uppercase;
+  letter-spacing:0.08em;
+  color:var(--ink-soft);
+  margin:0 0 8px 0;
+  font-weight:600;
+}
+.check-row{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  padding:5px 0;
+  font-size:13px;
+  cursor:pointer;
+  user-select:none;
+}
+.check-row input{accent-color:var(--panel); width:14px; height:14px;}
+.swatch{
+  width:18px; height:18px;
+  border-radius:50%;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  flex-shrink:0;
+}
+.swatch svg{width:11px; height:11px;}
+
+#legend{
+  font-size:11.5px;
+  color:var(--ink-soft);
+}
+/* a wrapping row of keys on narrow screens, one per line once it floats */
+#legend .rows{display:flex; flex-wrap:wrap; gap:2px 16px;}
+#legend .row{display:flex; align-items:center; gap:8px; margin:3px 0;}
+#legend .ring{
+  width:12px; height:12px; border-radius:50%;
+  border:3px solid var(--pdo);
+  background:transparent;
+}
+
+/* Small enough to float at every size. Leaflet's panes live inside a
+   transformed .leaflet-map-pane, so no z-index can slot this between the
+   markers and an open popup -- it steps aside instead (see .popup-open). */
+#stats{
+  position:absolute;
+  top:14px;
+  right:14px;
+  z-index:900;
+  transition:opacity .12s ease;
+  padding:8px 13px;
+  text-align:right;
+}
+#stats .count{
+  font-family:"Space Grotesk", sans-serif;
+  font-size:22px;
+  font-weight:700;
+  color:var(--panel);
+  line-height:1;
+}
+#stats .label{
+  font-size:10.5px;
+  text-transform:uppercase;
+  letter-spacing:0.06em;
+  color:var(--ink-soft);
+}
+
+.leaflet-popup-content-wrapper{
+  border-radius:8px;
+  box-shadow:var(--shadow);
+}
+/* --popup-max-h tracks the live height of the map pane (see syncPopupCap), so
+   a tall popup scrolls inside itself rather than running off the map. */
+.leaflet-popup-content{
+  max-height:var(--popup-max-h, 60vh);
+  overflow-y:auto;
+}
+.popup{
+  font-size:13px;
+  min-width:min(190px, 58vw);
+}
+.popup .ptype{
+  display:inline-block;
+  font-family:"IBM Plex Mono", monospace;
+  font-size:10px;
+  text-transform:uppercase;
+  letter-spacing:0.05em;
+  padding:2px 7px;
+  border-radius:4px;
+  color:#fff;
+  margin-bottom:6px;
+}
+.popup h3{margin:0 0 4px 0; font-size:14.5px;}
+.popup .meta{color:var(--ink-soft); font-size:12px; margin-bottom:6px;}
+.popup .desc{margin:6px 0 0 0; line-height:1.4;}
+.popup .sev{
+  font-family:"IBM Plex Mono", monospace;
+  font-size:11px;
+  font-weight:600;
+  text-transform:uppercase;
+}
+.popup a.source{
+  display:inline-block;
+  margin-top:8px;
+  font-size:12px;
+  color:var(--bike);
+}
+
+/* ---- Clusters: the ring is the worst severity inside, as on a single pin ---- */
+.cluster{
+  width:36px; height:36px;
+  border-radius:50%;
+  border:4px solid var(--pdo);
+  background:#fff;
+  color:var(--ink);
+  display:flex; align-items:center; justify-content:center;
+  font-family:"IBM Plex Mono", monospace;
+  font-size:12px; font-weight:600;
+  box-shadow:0 2px 6px rgba(0,0,0,0.35);
+}
+#coverage{
+  font-size:10.5px;
+  line-height:1.4;
+  color:var(--ink-soft);
+  margin:8px 0 0 0;
+  padding-top:8px;
+  border-top:1px solid var(--line);
+}
+#coverage:empty{display:none;}
+
+/* ---- Most dangerous intersections ---- */
+#danger h2{
+  font-size:11px;
+  text-transform:uppercase;
+  letter-spacing:0.07em;
+  color:var(--ink-soft);
+  margin:0 0 6px 0;
+  font-weight:600;
+}
+#danger ol{margin:0; padding:0; list-style:none;}
+#danger li{border-top:1px solid var(--line);}
+#danger button{
+  display:flex;
+  gap:8px;
+  align-items:flex-start;
+  width:100%;
+  padding:7px 0;
+  border:0;
+  background:none;
+  color:inherit;
+  font:inherit;
+  text-align:left;
+  cursor:pointer;
+}
+#danger button:hover .iname{text-decoration:underline;}
+#danger button:focus-visible{outline:2px solid var(--panel); border-radius:4px;}
+#danger .rank{
+  font-family:"IBM Plex Mono", monospace;
+  font-size:11px;
+  font-weight:700;
+  color:#fff;
+  background:var(--panel);
+  border-radius:4px;
+  padding:1px 5px;
+  flex-shrink:0;
+  margin-top:1px;
+}
+#danger .iname{display:block; font-size:12.5px; font-weight:600; line-height:1.3;}
+#danger .why{display:block; font-size:10.5px; color:var(--ink-soft); line-height:1.4; margin-top:2px;}
+#danger .harm{color:var(--injury); font-weight:600;}
+#danger .caveat{
+  font-size:10px;
+  color:var(--ink-soft);
+  line-height:1.4;
+  margin:2px 0 0 0;
+  padding-top:8px;
+  border-top:1px solid var(--line);
+}
+
+/* an open popup owns the map; the crash count can wait */
+#app.popup-open #stats{opacity:0; pointer-events:none;}
+
+/* =======================================================================
+   Layout modes. Each one states its own placement rather than undoing the
+   other, so there is nothing to keep in sync when a panel changes size.
+     < 820px portrait : map on top, panels in a collapsible sheet below
+     < 820px landscape: map beside a full-height panel column
+     >= 820px         : panels lifted into floating overlays on the map
+   ======================================================================= */
+
+/* -- narrow + short: a side column keeps the map from being squeezed flat -- */
+@media (max-width:819px) and (orientation:landscape){
+  #main{flex-direction:row-reverse;}
+  #panels{
+    flex:0 0 clamp(190px, 42vw, 300px);
+    max-height:none;
+    border-top:0;
+    border-right:1px solid var(--line);
+    padding:12px;
+  }
+  #sheetToggle{display:none;}
+  #controls .check-grid{grid-template-columns:1fr;}
+  #legend .rows{display:block;}
+}
+
+/* -- wide: the panels float over a full-bleed map -- */
+@media (min-width:820px){
+  #panels{display:contents;}
+  #sheetToggle{display:none;}
+  #controls .check-grid{display:block;}
+  #legend .rows{display:block;}
+
+  /* One column owns the left edge. The legend keeps its bottom-left home via
+     margin-top:auto when there is room; when the window is too short for both
+     the auto margin collapses and the column scrolls, instead of the two
+     panels growing into each other. */
+  #leftStack{
+    display:flex;
+    flex-direction:column;
+    gap:10px;
+    position:absolute;
+    top:14px; bottom:14px; left:14px;
+    width:230px;
+    z-index:900;
+    overflow-y:auto;
+    pointer-events:none;   /* the empty gap must not eat map drags */
+  }
+  #leftStack > *{pointer-events:auto; flex-shrink:0;}
+  #controls{padding:14px;}
+  #legend{padding:12px 14px; margin-top:auto;}
+  /* top clears the crash count, the 170px the zoom buttons and attribution */
+  #danger{
+    position:absolute;
+    top:70px; right:14px;
+    z-index:900;
+    width:262px;
+    padding:12px 14px;
+    max-height:calc(100% - 170px);
+    overflow-y:auto;
+  }
+}
+
+/* -- phone-sized: bigger hit targets, and drop the header line the map
+      itself already says -- */
+@media (max-width:640px){
+  header{padding:9px 14px; gap:4px 12px;}
+  header h1{font-size:17px;}
+  header .subtitle{display:none;}
+  header .demo-flag{font-size:10px; padding:2px 7px;}
+
+  #stats{top:10px; right:10px; padding:6px 11px;}
+  #stats .count{font-size:17px;}
+  #stats .label{font-size:9.5px;}
+
+  #panels{max-height:46vh;}
+  .check-row{padding:9px 0; font-size:14px;}
+  .check-row input{width:18px; height:18px;}
+  #controls .hint{margin-left:0; font-size:11px;}
+  #legend{font-size:12px;}
+  #danger .iname{font-size:13.5px;}
+  #danger .why{font-size:11.5px;}
+  #danger .caveat{font-size:11px;}
+}

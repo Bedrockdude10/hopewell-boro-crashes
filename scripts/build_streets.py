@@ -37,6 +37,12 @@ def jurisdiction(ref, local="borough"):
     return local
 
 
+# Named ways no car drives. Hopewell Township's trails include several called "Blue",
+# which a record's "BLUE SPRUCE" would otherwise match.
+NOT_ROADS = {"path", "footway", "cycleway", "bridleway", "steps", "track", "pedestrian",
+             "construction", "proposed"}
+
+
 def overpass_query(rel, lookup=None, unnamed_routes=False, margin_m=0):
     """The Overpass query for one town's boundary and roads.
 
@@ -80,7 +86,11 @@ def overpass(q):
             data = urllib.request.urlopen(urllib.request.Request(
                 ep, data=urllib.parse.urlencode({"data": q}).encode(),
                 headers={"User-Agent": UA}), timeout=120).read()
-            return json.loads(data)
+            found = json.loads(data)
+            # A server short of time or missing an area answers 200 with part of the data.
+            if found.get("remark") or not any(e["type"] == "way" for e in found["elements"]):
+                raise ValueError(found.get("remark") or "answered without any roads")
+            return found
         except Exception as e:
             last = e
             print(f"    [{ep.split('/')[2]}] {str(e)[:60]}", file=sys.stderr)
@@ -121,7 +131,8 @@ def main():
         return t.get("name") or (t.get("ref") if town["unnamed_routes"] else None)
 
     ways = [e for e in raw.get("elements", [])
-            if e.get("type") == "way" and e.get("geometry") and road_name(e.get("tags", {}))]
+            if e.get("type") == "way" and e.get("geometry") and road_name(e.get("tags", {}))
+            and e["tags"].get("highway") not in NOT_ROADS]
     if not ways:
         sys.exit("No named ways with geometry in the Overpass response.")
 
@@ -188,10 +199,21 @@ def main():
 
     lines = {k: stitch(v) for k, v in sorted(lines.items())}
 
-    # The boundary's outer rings, for "is this point in town?" and the map outline.
+    # Traffic circles: the ring is one place however many roads join it.
+    rings = [e for e in raw["elements"] if e.get("type") == "way" and e.get("geometry")
+             and e.get("tags", {}).get("junction") in ("circular", "roundabout")]
+    circles = []
+    for ring in stitch([[[round(g["lat"], 6), round(g["lon"], 6)] for g in w["geometry"]]
+                        for w in rings]):
+        names = [w["tags"]["alt_name"] for w in rings if w["tags"].get("alt_name")
+                 and [round(w["geometry"][0]["lat"], 6), round(w["geometry"][0]["lon"], 6)] in ring]
+        circles.append({"name": names[0] if names else "", "ring": ring})
+
+    # The boundary's rings, for "is this point in town?" and the map outline. Inner
+    # ones are other towns: Hopewell Township surrounds Pennington and Hopewell Borough.
     boundary = stitch([[[round(g["lat"], 6), round(g["lon"], 6)] for g in m["geometry"]]
                        for r in rels for m in r.get("members", [])
-                       if m.get("type") == "way" and m.get("role") in ("outer", "")
+                       if m.get("type") == "way" and m.get("role") in ("outer", "inner", "")
                        and m.get("geometry")])
     if any(ring[0] != ring[-1] for ring in boundary):
         sys.exit("The boundary did not close into rings; re-run with --refresh.")
@@ -204,6 +226,7 @@ def main():
            # "1584 ft E of Windsor Way" can be walked ALONG the roadway instead
            # of dead-reckoned in a straight cardinal line off the junction
            "lines": lines,
+           "circles": circles,
            # the first node of each pair, which is all a pair that meets once needs
            "intersections": {k: v[0] for k, v in sorted(inter.items())},
            # every node, for pairs that meet more than once: a loop road, or two

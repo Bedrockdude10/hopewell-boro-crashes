@@ -52,6 +52,8 @@ CT = {
 SEV = {"F": ("fatal", "Fatal"), "I": ("injury", "Injury"), "P": ("property_damage", "Property-damage")}
 # Junctions this close together are one place (an interchange, a divided road).
 SAME_PLACE_M = 400
+# How far a milepost may stray from "this far from that junction" and still be believed.
+MILEPOST_SLACK_M = 150
 
 DIRDEG = {"N": (1, 0), "S": (-1, 0), "E": (0, 1), "W": (0, -1)}
 
@@ -304,7 +306,7 @@ class Streets:
         return min((metres_to_rings(lat, lng, self.lines[n])
                     for n in names if n in self.lines), default=math.inf)
 
-    def junction(self, a_names, b_names, near=None, named=()):
+    def junction(self, a_names, b_names, near=None, named=(), away_m=None):
         """First (a, b) pair that actually meets -> its junction coords.
 
         Also records which pair matched (`last_junction_a` / `_b`): the first is
@@ -317,7 +319,10 @@ class Streets:
         point and picks among junctions the fields fit equally well: Route 571
         meets Route 524 at both ends of the stretch they share, 1.6 km apart.
         `named` holds the streets the fields name outright; a pair of those beats
-        one reached only through a route number. With no usable point, junctions
+        one reached only through a route number. `away_m` says `near` is the record's
+        milepost, that far from the junction; the junction that best fits that wins
+        outright, since "ROUTE 546 / PENNINGTON" can name several. With no usable
+        point, junctions
         too far apart to be one place are a coin toss, so none is chosen.
         """
         self.ambiguous = False
@@ -330,8 +335,11 @@ class Streets:
                     if norm(a) == norm(b) or key not in self.intersections:
                         continue
                     for nd in self.junction_nodes.get(key) or [self.intersections[key]]:
-                        found.append((-(a in named) - (b in named),
-                                      metres(nd, near) if near else 0, a, b, nd))
+                        if away_m is None:
+                            fit = (-(a in named) - (b in named), metres(nd, near) if near else 0)
+                        else:
+                            fit = (0, abs(metres(nd, near) - away_m))
+                        found.append((*fit, a, b, nd))
             if not found:
                 return None
             best = min(found, key=lambda f: f[:2])
@@ -349,6 +357,28 @@ class Streets:
                 if hit:
                     self.last_junction_a, self.last_junction_b = a, b
                     return hit[0], hit[1]
+        return None
+
+
+class Mileposts:
+    """Where each milepost on each route is, from pull_mileposts.py."""
+
+    def __init__(self, path):
+        self.routes = json.load(open(path)) if path else {}
+
+    def at(self, sri, mp):
+        """(lat, lng) of a milepost, between the two published points around it."""
+        try:
+            mp = float(mp)
+        except ValueError:
+            return None
+        pts = self.routes.get(sri, [])
+        for (m1, *p1), (m2, *p2) in zip(pts, pts[1:]):
+            # a wider gap is a stretch outside the area fetched
+            if m1 <= mp <= m2 and m2 - m1 <= 0.15:
+                f = (mp - m1) / (m2 - m1) if m2 > m1 else 0.0
+                return (round(p1[0] + (p2[0] - p1[0]) * f, 6),
+                        round(p1[1] + (p2[1] - p1[1]) * f, 6))
         return None
 
 
@@ -378,6 +408,7 @@ def main():
     ap.add_argument("--municipality-name", help="value in the data file; overrides --town")
     ap.add_argument("--municipality-label", help="label written to output; overrides --town")
     ap.add_argument("--streets", default="streets.json")
+    ap.add_argument("--mileposts", help="from pull_mileposts.py; without it, mileposts are ignored")
     ap.add_argument("--cache", default="geocode_cache.json")
     ap.add_argument("--overrides", default="manual_overrides.json")
     ap.add_argument("--out", default="njdot_rows.csv")
@@ -390,6 +421,7 @@ def main():
     muni_label = args.municipality_label or town["label"]
 
     st = Streets(args.streets, town)
+    mileposts = Mileposts(args.mileposts)
     stats = collections.Counter()
     geocache = json.load(open(args.cache)) if os.path.exists(args.cache) else {}
     overrides = json.load(open(args.overrides)) if os.path.exists(args.overrides) else {}
@@ -397,13 +429,16 @@ def main():
     if not files:
         sys.exit(f"No *Accidents.txt found in {args.datadir}")
 
-    rows, apart = [], []
+    rows, apart, seen = [], [], set()
     for path in files:
         for line in open(path, encoding="latin-1"):
             p = [c.strip() for c in line.split(",")]
             if len(p) < 47 or not in_town(p, muni_name, muni_code):
                 continue
             case = g(p, 0)[8:]
+            if case in town.get("misfiled", ()):
+                stats["misfiled"] += 1
+                continue
 
             try:
                 rlat, rlng = float(g(p, 45)), -abs(float(g(p, 46)))
@@ -414,6 +449,11 @@ def main():
                 rlat = rlng = None
             mm, dd, yy = g(p, 3).split("/")
             t = g(p, 5).zfill(4)
+            # one crash can be on file twice, under slightly different locations
+            if (case, g(p, 3), t) in seen:
+                stats["duplicate_record"] += 1
+                continue
+            seen.add((case, g(p, 3), t))
             schema_type, ct_phrase = CT.get(g(p, 17), ("vehicle", "crash"))
             sev_schema, sev_word = SEV.get(g(p, 13), ("other", "Crash"))
             nveh = g(p, 18)
@@ -429,9 +469,15 @@ def main():
             a_names, b_names = st.expand(*a_res), st.expand(*b_res)
             near = (rlat, rlng) if rlat and st.in_town(rlat, rlng) else None
 
+            at_mp = mileposts.at(g(p, 23), g(p, 24))
+            if at_mp and not st.in_town(*at_mp):
+                stats["milepost_outside_town"] += 1
+                at_mp = None
+
             lat = lng = ""
             on_street = ""
-            hit = st.junction(a_names, b_names, near, a_res[0] + b_res[0])
+            hit = st.junction(a_names, b_names, at_mp or near, a_res[0] + b_res[0],
+                              away_m=None if not at_mp else 0 if at_int else dist_ft * 0.3048)
             stats["ambiguous_junction"] += st.ambiguous
             if hit:
                 lat, lng = hit
@@ -461,6 +507,8 @@ def main():
                     if walked:
                         on_street = cand
                         break
+                if walked and at_mp and not st.in_town(*walked):
+                    walked = None              # over the line; the milepost is not
                 if walked:
                     lat, lng = walked
                     stats["offset_along_road"] += 1
@@ -469,7 +517,15 @@ def main():
                     # put the pin off the road entirely, so leave it at the
                     # junction -- which is a real place -- and let the "near X"
                     # wording carry the uncertainty.
-                    stats["offset_at_junction"] += 1
+                    # Where the record's milepost agrees, it is the better answer.
+                    if at_mp and metres((lat, lng), at_mp) <= 2 * d_m + MILEPOST_SLACK_M:
+                        lat, lng = at_mp
+                        stats["offset_by_milepost"] += 1
+                    else:
+                        stats["offset_at_junction"] += 1
+            if at_mp and not lat:
+                lat, lng = at_mp
+                stats["milepost"] += 1
             if not lat and case in overrides:
                 lat, lng = overrides[case]
                 stats["manual_override"] += 1
