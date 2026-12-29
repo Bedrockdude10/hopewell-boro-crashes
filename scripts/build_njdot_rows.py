@@ -411,6 +411,7 @@ def main():
     ap.add_argument("--mileposts", help="from pull_mileposts.py; without it, mileposts are ignored")
     ap.add_argument("--cache", default="geocode_cache.json")
     ap.add_argument("--overrides", default="manual_overrides.json")
+    ap.add_argument("--extra", help="CSV of crashes NJDOT's files lack, in the output's columns")
     ap.add_argument("--out", default="njdot_rows.csv")
     ap.add_argument("--drop-outside", action="store_true",
                     help="discard records whose own coordinates fall outside the town")
@@ -455,6 +456,12 @@ def main():
                 continue
             seen.add((case, g(p, 3), t))
             schema_type, ct_phrase = CT.get(g(p, 17), ("vehicle", "crash"))
+            # The type code is the first collision only, so a crash that hurt someone
+            # on foot can be coded as a left turn. The casualty counts still show it.
+            if case in town.get("crash_types", {}):
+                schema_type = town["crash_types"][case]
+            elif schema_type != "bicycle" and any(g(p, i).strip("0") for i in (11, 12)):
+                schema_type = "pedestrian"
             sev_schema, sev_word = SEV.get(g(p, 13), ("other", "Crash"))
             nveh = g(p, 18)
             loc_raw, cross_raw = g(p, 19), g(p, 38)
@@ -604,6 +611,17 @@ def main():
 
     hdr = ["id", "date", "time", "municipality", "location", "lat", "lng",
            "crash_type", "severity", "description", "source_url"]
+    if args.extra:
+        with open(args.extra, newline="") as f:
+            extra = list(csv.DictReader(f))
+        # NJDOT may publish one later; its own record would then be a second copy.
+        for x in extra:
+            same = [r["id"] for r in rows if r["date"] == x["date"] and r["severity"] == x["severity"]
+                    and r["crash_type"] == x["crash_type"]]
+            if same:
+                sys.exit(f"{x['id']} in {args.extra} looks like NJDOT's {', '.join(same)}: remove one")
+        rows += extra
+        stats["extra"] += len(extra)
     with open(args.out, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=hdr); w.writeheader(); w.writerows(rows)
     ok = sum(1 for r in rows if r["lat"])

@@ -108,6 +108,9 @@ along is not always the one the location field named, so every candidate roadway
 is tried and the one the recorded direction actually walks along wins. If none
 does, the pin stays at the junction rather than being invented.
 
+`--extra FILE` adds crashes NJDOT's files lack, already in the output's columns
+(`pennington/extra_crashes.csv`; `build_town.sh` passes it when the file is there).
+
 `manual_overrides.json` (optional, `{ "CASE_ID": [lat, lng] }`) places records
 with no cross street to resolve against (bare house numbers).
 
