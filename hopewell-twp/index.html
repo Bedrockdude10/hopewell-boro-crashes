@@ -22,7 +22,7 @@
   </header>
 
   <div id="main">
-    <div id="map" data-center="40.35,-74.82"></div>
+    <div id="map" data-center="40.35,-74.82" data-older="data/older_ped_bike.csv"></div>
 
     <!-- On narrow screens these are a scrollable sheet under the map; at
          >=820px #panels is display:contents and they float over it. -->
@@ -46,6 +46,8 @@
         <label class="check-row"><input type="checkbox" data-type="other" checked>
           <span class="swatch" style="background:var(--other)"></span> Other</label>
       </div>
+      <label class="check-row" id="olderRow" hidden><input type="checkbox" id="showOlder" checked>
+          <span>Include <span id="olderSpan"></span> pedestrian &amp; bicycle crashes</span></label>
 
     </div>
 
@@ -58,6 +60,7 @@
       </div>
       <div class="row"><span class="cluster" style="width:20px;height:20px;border-width:3px;font-size:9px;box-shadow:none;">9</span> Several crashes; ring = the worst</div>
       <p id="coverage"></p>
+      <p id="olderNote"></p>
     </div>
     </div><!-- /#leftStack -->
 

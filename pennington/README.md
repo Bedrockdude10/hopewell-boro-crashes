@@ -17,7 +17,10 @@ particular to the borough are in `scripts/towns.py`.
 159 crashes, 2019-2023, one of them fatal; 156 are on the map. 146 are placed from the junction
 the record names and 9 from its route milepost. 3 could not be placed.
 
-One comes from `extra_crashes.csv`, for crashes NJDOT's files lack: the pedestrian killed
+`data/older_ped_bike.csv` adds the 19 pedestrian and cyclist crashes on record for
+2001-2018, 18 of them on the map, outside the ranking.
+
+One of the 159 comes from `extra_crashes.csv`, for crashes NJDOT's files lack: the pedestrian killed
 at Route 31 and West Delaware Avenue on 2021-10-06. The State Police fatal crash list has
 it (no. 11290); NJDOT's 2021 Mercer file does not, under any town. Checked against that
 list, it is the only fatal crash of 2019-2023 missing from the Pennington, Hopewell

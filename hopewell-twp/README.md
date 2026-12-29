@@ -19,6 +19,11 @@ last year NJDOT published in this format.
 
 2,233 crashes, 2019-2023; 2,206 are on the map, including all 5 fatal ones.
 
+`data/older_ped_bike.csv` adds the 96 pedestrian and cyclist crashes on record for
+2001-2018, 87 of them on the map. The page keeps them out of the intersection ranking,
+which covers every kind of crash and would be skewed by years holding only one.
+See `scripts/README.md` for how to rebuild it.
+
 - **1,860** are placed from the junction the record names.
 - **309** name no junction that could be found and sit at the record's route milepost,
   from NJDOT's own milepost map. Most are on I-295, where State Police often round to a

@@ -10,6 +10,9 @@
 // ============================================================================
 const mapEl = document.getElementById('map');
 const DATA_URL = mapEl.dataset.crashes || "data/crashes.csv";
+// Optional: a town's older pedestrian and cyclist crashes, from before its full records
+// start. They are pins only; with one kind of crash they would skew the ranking.
+const OLDER_URL = mapEl.dataset.older;
 const BOUNDARY_URL = "data/boundary.geojson";
 const INTERSECTIONS_URL = "data/intersections.json";
 
@@ -96,6 +99,7 @@ map.on('popupopen', (e) => {
 map.on('popupclose', () => appEl.classList.remove('popup-open'));
 
 let allCrashes = [];
+let olderCrashes = [];
 const clusters = L.markerClusterGroup({
   showCoverageOnHover:false,
   maxClusterRadius:44,
@@ -153,7 +157,8 @@ const isPlaced = (c) => !isNaN(c.lat) && !isNaN(c.lng);
 // Pins that share a spot need no fanning out here: clicking a cluster zooms in,
 // and one whose crashes are all at the same point spreads them on click.
 function render(){
-  const visible = allCrashes.filter(c => activeTypes.has(c.crash_type) && isPlaced(c));
+  const showOlder = document.getElementById('showOlder')?.checked;
+  const visible = allCrashes.concat(showOlder ? olderCrashes : []).filter(c => activeTypes.has(c.crash_type) && isPlaced(c));
   clusters.clearLayers();
   clusters.addLayers(visible.map(crash =>
     L.marker([crash.lat, crash.lng], { icon: makeIcon(crash), severity: crash.severity })
@@ -161,19 +166,45 @@ function render(){
   document.getElementById('statCount').textContent = visible.length;
 }
 
+const yearSpan = (crashes) => {
+  const years = crashes.map(c => c.date.slice(0, 4)).filter(Boolean).sort();
+  const first = years[0], last = years[years.length - 1];
+  return first === last ? first : `${first}–${last}`;
+};
+
 // Say what the map covers, from the data itself: the years, and how many
 // crashes on record have no usable location and so have no pin.
 function renderCoverage(){
-  const years = allCrashes.map(c => c.date.slice(0, 4)).filter(Boolean).sort();
-  if (!years.length) return;
-  const first = years[0], last = years[years.length - 1];
-  const span = first === last ? first : `${first}–${last}`;
+  const span = yearSpan(allCrashes);
+  if (!span) return;
   document.getElementById('years').textContent = `, ${span}`;
   const missing = allCrashes.filter(c => !isPlaced(c)).length;
   document.getElementById('coverage').textContent =
     `${allCrashes.length} crashes on record, ${span}. ` +
     (missing ? `${missing} could not be located and are not on the map. ` : '') +
     'Pin positions are approximate.';
+}
+
+// Like the boundary, an extra: without it the map still works, so just log.
+function loadOlder(){
+  if (!OLDER_URL) return;
+  Papa.parse(OLDER_URL, {
+    download:true, header:true, skipEmptyLines:true,
+    complete: (res) => {
+      olderCrashes = res.data.map(normalizeRow);
+      if (!olderCrashes.length) return;
+      const span = yearSpan(olderCrashes);
+      const missing = olderCrashes.filter(c => !isPlaced(c)).length;
+      document.getElementById('olderSpan').textContent = span;
+      document.getElementById('olderRow').hidden = false;
+      document.getElementById('olderNote').textContent =
+        `For ${span}, only the ${olderCrashes.length} pedestrian and cyclist crashes on record are included` +
+        (missing ? ` (${missing} could not be located)` : '') +
+        '. They do not count toward the intersection ranking.';
+      render();
+    },
+    error: (err) => console.error('Could not load the older crashes', err)
+  });
 }
 
 // ---- Most dangerous intersections --------------------------------------------
@@ -244,7 +275,7 @@ function renderDanger(intersections){
   panel.querySelector('.caveat').textContent =
     `Score: ${v.fatal} per fatal crash, ${v.injury} per injury crash, ${v.property_damage} per ` +
     `property-damage crash; ${f.fatal}, ${f.injury} and ${f.property_damage} if a pedestrian or ` +
-    'cyclist was involved. Counts all crash types within 250 ft, or 250 ft of the edge of a traffic circle. Not adjusted for traffic, so ' +
+    `cyclist was involved. Counts all crash types, ${yearSpan(allCrashes)}, within 250 ft, or 250 ft of the edge of a traffic circle. Not adjusted for traffic, so ` +
     'busy roads rank higher. Close scores are effectively ties' +
     (missing ? `, and the ${missing} crashes that could not be located are not counted.` : '.');
   panel.hidden = false;
@@ -277,6 +308,7 @@ function normalizeRow(r){
 function showError(){
   clusters.clearLayers();
   allCrashes = [];
+  olderCrashes = [];
   const el = document.getElementById('statCount');
   el.textContent = '—';
   el.title = 'Could not load the crash data.';
@@ -307,6 +339,7 @@ function init(){
       render();
       renderCoverage();
       loadDanger();
+      loadOlder();
     },
     error: () => { console.error('Could not load crash data from DATA_URL'); showError(); }
   });
@@ -320,5 +353,6 @@ document.querySelectorAll('.check-row input[data-type]').forEach(cb => {
     render();
   });
 });
+document.getElementById('showOlder')?.addEventListener('change', render);
 
 init();

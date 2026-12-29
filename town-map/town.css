@@ -293,7 +293,7 @@ header .demo-flag{
   font-size:12px; font-weight:600;
   box-shadow:0 2px 6px rgba(0,0,0,0.35);
 }
-#coverage{
+#coverage, #olderNote{
   font-size:10.5px;
   line-height:1.4;
   color:var(--ink-soft);
@@ -301,7 +301,8 @@ header .demo-flag{
   padding-top:8px;
   border-top:1px solid var(--line);
 }
-#coverage:empty{display:none;}
+#coverage:empty, #olderNote:empty{display:none;}
+.check-row[hidden]{display:none;}
 
 /* ---- Most dangerous intersections ---- */
 #danger h2{
