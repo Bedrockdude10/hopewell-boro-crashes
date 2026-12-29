@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pennington Crash Map</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="../town-map/town.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="title-block">
+      <h1>Pennington Crash Map</h1>
+      <p class="subtitle">Bicycle, pedestrian &amp; vehicle crash locations in Pennington, Mercer County, NJ</p>
+    </div>
+    <span class="demo-flag">Source: NJDOT crash records<span id="years"></span></span>
+  </header>
+
+  <div id="main">
+    <div id="map" data-center="40.328,-74.79"></div>
+
+    <!-- On narrow screens these are a scrollable sheet under the map; at
+         >=820px #panels is display:contents and they float over it. -->
+    <div id="panels">
+      <button id="sheetToggle" type="button" aria-expanded="true" aria-controls="panels">
+        <span class="grip" aria-hidden="true"></span>
+        <span class="sheet-label">Filters, legend &amp; top 5</span>
+        <span class="chev" aria-hidden="true">&#9660;</span>
+      </button>
+
+    <div id="leftStack">
+    <div id="controls" class="card">
+      <h2>Crash type</h2>
+      <div class="check-grid">
+        <label class="check-row"><input type="checkbox" data-type="bicycle" checked>
+          <span class="swatch" style="background:var(--bike)"></span> Bicycle</label>
+        <label class="check-row"><input type="checkbox" data-type="pedestrian" checked>
+          <span class="swatch" style="background:var(--ped)"></span> Pedestrian</label>
+        <label class="check-row"><input type="checkbox" data-type="vehicle" checked>
+          <span class="swatch" style="background:var(--vehicle)"></span> Vehicle only</label>
+        <label class="check-row"><input type="checkbox" data-type="other" checked>
+          <span class="swatch" style="background:var(--other)"></span> Other</label>
+      </div>
+
+    </div>
+
+    <div id="legend" class="card">
+      <div style="font-weight:600; margin-bottom:6px; color:var(--ink);">Ring = severity</div>
+      <div class="rows">
+        <div class="row"><span class="ring" style="border-color:var(--fatal)"></span> Fatal</div>
+        <div class="row"><span class="ring" style="border-color:var(--injury)"></span> Injury</div>
+        <div class="row"><span class="ring" style="border-color:var(--pdo)"></span> Property damage only</div>
+      </div>
+      <div class="row"><span class="cluster" style="width:20px;height:20px;border-width:3px;font-size:9px;box-shadow:none;">9</span> Several crashes; ring = the worst</div>
+      <p id="coverage"></p>
+    </div>
+    </div><!-- /#leftStack -->
+
+    <div id="danger" class="card" hidden>
+      <h2>Most dangerous intersections</h2>
+      <ol></ol>
+      <p class="caveat"></p>
+    </div>
+
+    </div><!-- /#panels -->
+
+    <div id="stats" class="card">
+      <div class="count mono" id="statCount">0</div>
+      <div class="label">crashes shown</div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script src="../town-map/town.js"></script>
+</body>
+</html>

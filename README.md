@@ -21,7 +21,9 @@ layer, which is static survey data stored in the repo.
 > every marker stays clickable.
 
 > **Millstone Township** has its own version of this map in
-> [`millstone/`](millstone/README.md). It shares the scripts but not the Sheet.
+> [`millstone/`](millstone/README.md), and so do **Hopewell Township** in
+> [`hopewell-twp/`](hopewell-twp/README.md) and **Pennington** in
+> [`pennington/`](pennington/README.md). They share the scripts but not the Sheet.
 
 ## 1. Set up the data source (Google Sheet)
 

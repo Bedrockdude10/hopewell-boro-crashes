@@ -19,7 +19,9 @@ is public and `.gitignore` already excludes `hopewell-boro-crashes-*.json`.
 
 `pull_njdot.py`, `build_streets.py` and `build_njdot_rows.py` take `--town`
 (default `hopewell-boro`). What differs between towns lives in `towns.py`. For
-Millstone Township, `millstone/build.sh` runs all of them in order.
+Millstone Township, `millstone/build.sh` runs all of them in order; for Hopewell
+Township and Pennington, `build_town.sh` does, and also uses `pull_mileposts.py` to
+place crashes by route milepost.
 
 ## 1. Add rows to the Sheet — `append_crashes.py`
 
