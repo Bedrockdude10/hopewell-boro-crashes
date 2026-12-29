@@ -181,6 +181,8 @@ function renderCoverage(){
 // as the Hopewell map's repaving list. It covers every crash type, whatever the
 // checkboxes say, so the ranking doesn't shift under the reader.
 const DANGER_RADIUS_M = 76;   // 250 ft, a common cut-off for "at an intersection"
+// A traffic circle is one intersection and carries its own, larger radius_m.
+const radiusOf = (i) => i.radius_m || DANGER_RADIUS_M;
 const DANGER_POINTS = {
   onFoot:  { fatal:12, injury:6, property_damage:2 },     // pedestrian or cyclist
   vehicle: { fatal:4,  injury:2, property_damage:0.5 }
@@ -189,11 +191,11 @@ const isOnFoot = (c) => c.crash_type === 'pedestrian' || c.crash_type === 'bicyc
 
 function rankIntersections(intersections){
   const ranked = intersections.map(i => ({ ...i, at:L.latLng(i.lat, i.lng), score:0, crashes:[] }));
-  // Each crash counts once, at its nearest junction.
+  // Each crash counts once, at its nearest junction (a circle's distance is from its ring).
   allCrashes.filter(isPlaced).forEach(c => {
     let best = null, bestM = DANGER_RADIUS_M;
     ranked.forEach(i => {
-      const m = i.at.distanceTo([c.lat, c.lng]);
+      const m = i.at.distanceTo([c.lat, c.lng]) - (radiusOf(i) - DANGER_RADIUS_M);
       if (m <= bestM){ best = i; bestM = m; }
     });
     if (!best) return;
@@ -220,7 +222,7 @@ function showIntersection(i){
   map.closePopup();
   if (dangerCircle) dangerCircle.remove();
   // the circle is exactly what was counted
-  dangerCircle = L.circle(i.at, { radius:DANGER_RADIUS_M, interactive:false,
+  dangerCircle = L.circle(i.at, { radius:radiusOf(i), interactive:false,
     color:'#7A1F1F', weight:2, fillOpacity:0.06 }).addTo(map);
   map.fitBounds(dangerCircle.getBounds(), { maxZoom:17, animate:false });
 }
@@ -242,7 +244,7 @@ function renderDanger(intersections){
   panel.querySelector('.caveat').textContent =
     `Score: ${v.fatal} per fatal crash, ${v.injury} per injury crash, ${v.property_damage} per ` +
     `property-damage crash; ${f.fatal}, ${f.injury} and ${f.property_damage} if a pedestrian or ` +
-    'cyclist was involved. Counts all crash types within 250 ft. Not adjusted for traffic, so ' +
+    'cyclist was involved. Counts all crash types within 250 ft, or 250 ft of the edge of a traffic circle. Not adjusted for traffic, so ' +
     'busy roads rank higher. Close scores are effectively ties' +
     (missing ? `, and the ${missing} crashes that could not be located are not counted.` : '.');
   panel.hidden = false;

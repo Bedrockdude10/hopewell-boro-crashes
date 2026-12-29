@@ -199,6 +199,16 @@ def main():
 
     lines = {k: stitch(v) for k, v in sorted(lines.items())}
 
+    # Traffic circles: the ring is one place however many roads join it.
+    rings = [e for e in raw["elements"] if e.get("type") == "way" and e.get("geometry")
+             and e.get("tags", {}).get("junction") in ("circular", "roundabout")]
+    circles = []
+    for ring in stitch([[[round(g["lat"], 6), round(g["lon"], 6)] for g in w["geometry"]]
+                        for w in rings]):
+        names = [w["tags"]["alt_name"] for w in rings if w["tags"].get("alt_name")
+                 and [round(w["geometry"][0]["lat"], 6), round(w["geometry"][0]["lon"], 6)] in ring]
+        circles.append({"name": names[0] if names else "", "ring": ring})
+
     # The boundary's rings, for "is this point in town?" and the map outline. Inner
     # ones are other towns: Hopewell Township surrounds Pennington and Hopewell Borough.
     boundary = stitch([[[round(g["lat"], 6), round(g["lon"], 6)] for g in m["geometry"]]
@@ -216,6 +226,7 @@ def main():
            # "1584 ft E of Windsor Way" can be walked ALONG the roadway instead
            # of dead-reckoned in a straight cardinal line off the junction
            "lines": lines,
+           "circles": circles,
            # the first node of each pair, which is all a pair that meets once needs
            "intersections": {k: v[0] for k, v in sorted(inter.items())},
            # every node, for pairs that meet more than once: a loop road, or two

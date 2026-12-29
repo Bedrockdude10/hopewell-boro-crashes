@@ -25,7 +25,7 @@
 {"name": "Burd Street & West Curlis Avenue", "lat": 40.321254, "lng": -74.791989},
 {"name": "Burd Street & West Delaware Avenue", "lat": 40.327878, "lng": -74.793},
 {"name": "Burd Street & West Welling Avenue", "lat": 40.319605, "lng": -74.791748},
-{"name": "Burd Street, CR 631 & Ingleside Avenue", "lat": 40.316802, "lng": -74.791303},
+{"name": "Burd Street, CR 631 & Ingleside Avenue", "lat": 40.316792, "lng": -74.791304, "radius_m": 82},
 {"name": "Cannon Drive & Old Foundry Drive", "lat": 40.332544, "lng": -74.795789},
 {"name": "Cannon Drive & Tucker Way", "lat": 40.332967, "lng": -74.797323},
 {"name": "Cannon Drive & Tucker Way", "lat": 40.333144, "lng": -74.796297},

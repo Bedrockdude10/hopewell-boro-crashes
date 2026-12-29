@@ -43,9 +43,7 @@ NJDOT files 2,277 records under the township. 44 are left out:
 
 ## Most dangerous intersections
 
-The top three keep their order at a 40, 76 or 100 m radius.
-
-**The Pennington Circle (Routes 31, 546 and 640) is several junctions here**, because its
-entries are more than 30 m apart. "Blackwell Road & Pennington Road", third with a score
-of 55, is one side of it. Counted as one place, everything within 150 m of its centre is
-142 crashes with a score of 95, which would rank first.
+**The Pennington Circle (Routes 31, 546 and 640) counts as one intersection.** Any traffic
+circle OpenStreetMap marks as one does: its crashes are those within 250 ft of the ring
+(`radius_m` in `data/intersections.json`), so 149 here. Only the ranking groups them; each
+pin stays at its own location.
