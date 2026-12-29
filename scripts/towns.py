@@ -103,6 +103,7 @@ TOWNS = {
             "WSHNGTNXI": ["Washington Crossing-Pennington Road"],
             "WSHINGTNCRSSNGPNNGTN": ["Washington Crossing-Pennington Road"],
             "WASHINTONCROSSINGPENN": ["Washington Crossing-Pennington Road"],
+            "WASHINGTONCROSSINGPENN": ["Washington Crossing-Pennington Road"],
             "WASHINGTONCROSSING": ["Washington Crossing-Pennington Road"],
             "WASHINGTONCROSSINGROAD": ["Washington Crossing-Pennington Road"],
             "WASHINGTONCROSSINGPE": ["Washington Crossing-Pennington Road"],
@@ -143,6 +144,7 @@ TOWNS = {
         "misfiled": {
             # On Hopewell Borough's own streets, well inside the borough line. The
             # township's police also cover the borough.
+            "HB2012-003686", "HB2013-000431", "HB2013-000990", "HB2017-001521", "H2T017-016065",
             "HB2019-000162", "HB2019-000182", "HB2019-000289", "HB2019-000377", "HB2019-000527",
             "HB2019-000942", "HB2019-001273", "HB2019-001784", "HB2019-002666", "HB2019-002775",
             "HB2020-000926", "HB2020-000942", "HB2020-001120", "HB2020-001338", "HB2020-001518",
@@ -155,6 +157,8 @@ TOWNS = {
             "2019-5888", "2019048432",
             # Route 31 in Washington Township, Warren County
             "2023-008776",
+            # Bridgewater, Washington Borough and Trenton police
+            "02-2393", "07-89", "279-08188323",
         },
         "ref_in_label": {},
         "use_record_coords": True,
@@ -168,6 +172,7 @@ TOWNS = {
         "label": "Pennington Borough",
         "county": "Mercer",
         "muni_name": "PENNINGTON BORO",
+        "misfiled": {"07211634", "09-44809", "13-66758"},      # Paterson police
         "muni_code": "1108",
         "local_jurisdiction": "borough",
         "osm_relation": "170951",

@@ -533,7 +533,7 @@ def main():
             if at_mp and not lat:
                 lat, lng = at_mp
                 stats["milepost"] += 1
-            if not lat and case in overrides:
+            if case in overrides:
                 lat, lng = overrides[case]
                 stats["manual_override"] += 1
             if rlat and town["use_record_coords"] and st.in_town(rlat, rlng):
