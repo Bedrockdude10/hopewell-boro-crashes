@@ -1,0 +1,2 @@
+id,date,time,municipality,location,lat,lng,crash_type,severity,description,source_url
+NJSP-2021-11290,2021-10-06,10:08,Pennington Borough,NJ 31 & West Delaware Avenue,40.327289,-74.798973,pedestrian,fatal,"Fatal crash: a northbound box truck struck a pedestrian in the crosswalk on NJ 31 at West Delaware Avenue. (Source: NJ State Police fatal crash list, no. 11290, and news reports; missing from the NJDOT crash records.)",https://planetprinceton.com/2021/10/07/truck-strikes-kills-pennington-senior-who-was-crossing-route-31/

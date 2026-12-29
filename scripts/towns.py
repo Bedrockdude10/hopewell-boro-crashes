@@ -137,6 +137,8 @@ TOWNS = {
             "NORTHRT31": ["NJ 31", "Pennington Road"],
             "SOUTHRT31": ["NJ 31", "Pennington Road"],
         },
+        # Coded as a right-angle crash, but NJDOT's pedestrian table has a cyclist in it.
+        "crash_types": {"HT2022-018215": "bicycle"},
         # Records filed under the township that are not its crashes.
         "misfiled": {
             # On Hopewell Borough's own streets, well inside the borough line. The

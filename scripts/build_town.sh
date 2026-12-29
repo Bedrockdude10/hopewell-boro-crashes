@@ -29,8 +29,9 @@ cd "$work"
 python3 "$scripts/pull_njdot.py" --town "$town" --years "${years[@]}" --strict --out raw.csv
 python3 "$scripts/build_streets.py" --town "$town" --cache osm_ways.json --out streets.json
 python3 "$scripts/pull_mileposts.py" streets.json mileposts.json
+extra=(); [ ! -f "$page/extra_crashes.csv" ] || extra=(--extra "$page/extra_crashes.csv")
 python3 "$scripts/build_njdot_rows.py" --town "$town" --streets streets.json \
-  --mileposts mileposts.json --overrides "$page/address_points.json" --out crashes.csv
+  --mileposts mileposts.json --overrides "$page/address_points.json" "${extra[@]}" --out crashes.csv
 python3 "$scripts/export_boundary.py" streets.json boundary.geojson
 python3 "$scripts/export_intersections.py" --town "$town" streets.json intersections.json
 
